@@ -13,7 +13,7 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import prompt_catalog as catalog
-from . import prompt_categories
+from . import prompt_categories, prompt_dates
 from .config import config_dir
 from .library import read_json, write_json, writing
 from .prompt_files import PromptFiles, working_files
@@ -33,6 +33,7 @@ class Prompt(PromptText):
     id: str
     revision: int = Field(ge=1)
     updatedAt: float
+    createdAt: float | None = None
 
 
 class ClassifiedPrompt(BaseModel):
@@ -58,21 +59,31 @@ class PromptRepository:
         self.history = read_json(files.history, {})
         self.items: dict[str, Prompt] = {}
         self.index_changed = False
+        dates = prompt_dates.addition_dates(files.project, self.entries, self.history)
+        dates_changed = False
         for key, info in self.entries.items():
             body = files.get(info["path"])
             if body is None:
                 raise ValueError("索引中的正文文件缺失")
             record = self.history.get(key, {})
             digest = fingerprint(info, body)
+            created = dates[key]
             if record.get("digest") != digest:
                 record = {"revision": record.get("revision", 0) + 1, "digest": digest,
                           "updatedAt": files.path(info["path"]).stat().st_mtime}
-                self.history[key] = record
+            if created is not None and prompt_dates.timestamp(info.get("createdAt")) is None:
+                info["createdAt"] = created
+                record["digest"] = fingerprint(info, body)
+                dates_changed = True
+            record["createdAt"] = created
+            self.history[key] = record
             self.items[key] = Prompt(id=key, title=info["title"], category=info["category"], body=body,
-                                     revision=record["revision"], updatedAt=record["updatedAt"])
+                                     revision=record["revision"], updatedAt=record["updatedAt"], createdAt=created)
+        if dates_changed:
+            self.files.put("catalog.json", catalog.catalog_bytes(self.entries).decode())
         for key, record in self.history.items():
             if key not in self.items and record.get("digest") is not None:
-                self.history[key] = {"revision": record["revision"] + 1, "digest": None}
+                self.history[key] = {"revision": record["revision"] + 1, "digest": None, "createdAt": record.get("createdAt")}
 
     def revision(self, key: str) -> int:
         return self.history.get(key, {}).get("revision", 0)
@@ -98,6 +109,8 @@ class PromptRepository:
         prior = old or record.get("removed") or source
         path = self.destination(item, source or prior)
         info = {**(prior or {}), "title": item.title, "category": item.category, "path": path}
+        if item.createdAt is not None and info.get("createdAt") != item.createdAt:
+            info["createdAt"] = item.createdAt
         self.files.put(path, item.body)
         if old and old["path"] != path:
             self.files.put(old["path"], None)
@@ -109,15 +122,18 @@ class PromptRepository:
             else:
                 self.entries[key] = info
             self.index_changed = True
-        self.history[key] = {"revision": item.revision, "updatedAt": item.updatedAt, "digest": fingerprint(info, item.body)}
+        self.history[key] = {"revision": item.revision, "updatedAt": item.updatedAt, "createdAt": item.createdAt,
+                             "digest": fingerprint(info, item.body)}
         self.items[key] = item
 
     def delete(self, key: str) -> int:
         position = list(self.entries).index(key)
         info = self.entries.pop(key)
-        revision = self.items.pop(key).revision + 1
+        removed = self.items.pop(key)
+        revision = removed.revision + 1
         self.files.put(info["path"], None)
-        self.history[key] = {"revision": revision, "digest": None, "removed": info, "position": position}
+        self.history[key] = {"revision": revision, "digest": None, "removed": info, "position": position,
+                             "createdAt": removed.createdAt}
         self.index_changed = True
         return revision
 
@@ -147,12 +163,13 @@ def import_legacy(repo: PromptRepository) -> None:
             for key, item in book.items.items():
                 if UUID(key).hex != key or item.id != key:
                     raise ValueError("提示词 ID 不匹配")
+                item = item.model_copy(update={"createdAt": prompt_dates.timestamp(item.createdAt)
+                                               or prompt_dates.timestamp(item.updatedAt)})
                 existing = repo.items.get(key)
                 if existing and (item.title, item.category, item.body) == (existing.title, existing.category, existing.body):
-                    record = repo.history[key]
-                    record["revision"] = max(item.revision, existing.revision)
-                    record["updatedAt"] = item.updatedAt
-                    repo.items[key] = existing.model_copy(update={"revision": record["revision"], "updatedAt": item.updatedAt})
+                    repo.save(existing.model_copy(update={"revision": max(item.revision, existing.revision),
+                                                          "updatedAt": item.updatedAt,
+                                                          "createdAt": existing.createdAt or item.createdAt}))
                     continue
                 if existing:
                     # Keep both versions if the checkout has been edited since the private library was last used.
@@ -194,7 +211,7 @@ def conflict() -> HTTPException:
 @router.get("")
 def list_prompts():
     with repository() as repo:
-        response = {"items": sorted(repo.items.values(), key=lambda p: (p.updatedAt, p.id), reverse=True)}
+        response = {"items": sorted(repo.items.values(), key=lambda p: p.createdAt or 0, reverse=True)}
     if url := catalog.github_catalog_url():
         response["catalogUrl"] = url
     return response
@@ -276,7 +293,16 @@ def save_prompt(prompt_id: UUID, draft: PromptText, if_match: int = Header(ge=0)
             return current
         if if_match != revision:
             raise conflict()
-        item = Prompt(id=key, revision=revision + 1, updatedAt=time.time(), title=title, category=category, body=draft.body)
+        now = time.time()
+        created = current.createdAt if current else now
+        if current is None and revision:
+            record = repo.history[key]
+            removed = record.get("removed", {})
+            created = prompt_dates.timestamp(record.get("createdAt")) or prompt_dates.timestamp(removed.get("createdAt"))
+            if created is None:
+                created = prompt_dates.timestamp(prompt_dates.first_additions(repo.files.project, {key}).get(key))
+        item = Prompt(id=key, revision=revision + 1, updatedAt=now, createdAt=created,
+                      title=title, category=category, body=draft.body)
         repo.save(item)
         return item
 

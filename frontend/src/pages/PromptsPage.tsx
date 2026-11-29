@@ -101,12 +101,14 @@ export function PromptsPage() {
           <input ref={search} type="search" aria-label="搜索提示词" placeholder="搜索标题、分类或正文" value={query}
             onChange={e => { setQuery(e.target.value); setExpanded(undefined); }}
             onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); setQuery(''); } }} /><kbd aria-hidden="true">/</kbd></label>
-        <span className="pane-count" aria-live="polite">{results.length} 条</span>
       </div>}
       {notice && <ActionNotice note={notice} busy={busy} close={() => setNotice(undefined)} />}
+      {items.length > 0 && <div className="prompt-list-heading">
+        <h2 id="recent-prompts-heading">最近添加</h2><span className="pane-count" aria-live="polite">{results.length} 条</span>
+      </div>}
       {state.status === 'loading' ? <p role="status">正在读取提示词…</p>
         : state.status === 'error' ? <ErrorState message={state.error} onRetry={reload} />
-        : results.length ? <ul className="prompt-list">{results.map(item =>
+        : results.length ? <ul className="prompt-list" aria-labelledby="recent-prompts-heading">{results.map(item =>
           <PromptRow key={item.id} item={item} expanded={openId === item.id} showCategory={activeCategory === null}
             busy={busy} onToggle={() => setExpanded(openId === item.id ? null : item.id)}
             onEdit={() => setEditor(item)} onDelete={() => void remove(item)} />)}</ul>

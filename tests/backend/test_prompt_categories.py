@@ -62,6 +62,7 @@ def test_batch_moves_and_undo_restore_original_files_and_credit(client, prompt_c
     after = {p["id"]: p for p in client.get(BASE).json()["items"]}
     assert after[curated["id"]] == curated
     assert after[first["id"]]["updatedAt"] == before[first["id"]]["updatedAt"]
+    assert after[first["id"]]["createdAt"] == before[first["id"]]["createdAt"]
     assert after[second["id"]]["category"] == "决策"
     assert (folder / "Design/起草.txt").read_bytes() == body.encode()
     assert not (folder / original["path"]).exists()

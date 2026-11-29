@@ -67,7 +67,7 @@ export interface SkillCategory { key: string; name: string }
 export interface CategoryGroup extends SkillCategory { count: number }
 
 export interface PromptText { title: string; category: string; body: string }
-export interface SavedPrompt extends PromptText { id: string; revision: number; updatedAt: number }
+export interface SavedPrompt extends PromptText { id: string; revision: number; updatedAt: number; createdAt: number | null }
 
 export interface SkillSummary {
   category: SkillCategory & { manual: boolean };

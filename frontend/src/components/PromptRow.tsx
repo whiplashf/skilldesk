@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SavedPrompt } from '../api/types';
 import { copyText } from '../lib/clipboard';
+import { formatDateTime, toIsoString } from '../lib/format';
 
 interface Props {
   item: SavedPrompt;
@@ -34,9 +35,15 @@ export function PromptRow({ item, expanded, showCategory, busy, onToggle, onEdit
   return <li className={'prompt-row' + (expanded ? ' is-open' : '')}>
     <div className="prompt-row-head">
       <button type="button" className="prompt-toggle" aria-expanded={expanded} aria-controls={'prompt-' + item.id}
-        aria-label={item.title} onClick={onToggle}>
+        aria-label={item.title} aria-describedby={'prompt-meta-' + item.id} onClick={onToggle}>
         <span className="prompt-chevron" aria-hidden="true" />
-        <span><strong>{item.title}</strong>{showCategory && <small>{item.category || '未分类'}</small>}</span>
+        <span><strong>{item.title}</strong>
+          <small className="prompt-meta" id={'prompt-meta-' + item.id}>
+            {showCategory && <span>{item.category || '未分类'}</span>}
+            {item.createdAt ? <time dateTime={toIsoString(item.createdAt)}>{formatDateTime(item.createdAt)} 添加</time>
+              : <span>添加时间未知</span>}
+          </small>
+        </span>
       </button>
       <button type="button" className="button prompt-copy" aria-label={'复制 ' + item.title} onClick={() => void copy()}>
         <span aria-live="polite">{copied ? '已复制' : '复制'}</span></button>

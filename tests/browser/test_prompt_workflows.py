@@ -1,7 +1,39 @@
 import subprocess
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
+from skilldesk import prompts
+
+
+def test_recent_additions_stay_in_order_after_edit_filter_and_reload(page, monkeypatch):
+    tab, _ = page
+    tab.set_viewport_size({"width": 320, "height": 740})
+    ticks = iter([1704067200, 1704070800, 1800000000])
+    monkeypatch.setattr(prompts, "time", SimpleNamespace(time=lambda: next(ticks)))
+    tab.goto("/#/prompts")
+    for title in ("先添加", "后添加"):
+        tab.get_by_role("button", name="新建提示词").click()
+        tab.get_by_label("提示词正文").fill("共同关键词 " + title)
+        tab.get_by_label("标题", exact=True).fill(title)
+        tab.get_by_label("分类", exact=True).fill("学习")
+        tab.get_by_role("button", name="保存提示词").click()
+        expect(tab.get_by_role("dialog")).to_have_count(0)
+    recent = tab.get_by_role("list", name="最近添加")
+    expect(recent.locator("strong")).to_have_text(["后添加", "先添加"])
+    expect(recent.locator("time").first).to_have_attribute("datetime", "2024-01-01T01:00:00.000Z")
+    recent.get_by_role("button", name="先添加", exact=True).click()
+    recent.get_by_role("button", name="编辑", exact=True).click()
+    tab.get_by_label("提示词正文").fill("共同关键词 修改旧条目")
+    tab.get_by_role("button", name="保存提示词").click()
+    expect(tab.get_by_role("dialog")).to_have_count(0)
+    tab.reload()
+    tab.get_by_role("button", name="学习 2").click()
+    tab.get_by_role("searchbox").fill("共同关键词")
+    expect(recent.locator("strong")).to_have_text(["后添加", "先添加"])
+    expect(recent.locator("time").last).to_have_attribute("datetime", "2024-01-01T00:00:00.000Z")
+    expect(recent.locator("time").last).to_contain_text("添加")
+    assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
 def test_save_to_working_tree_without_publishing(page, prompt_checkout):

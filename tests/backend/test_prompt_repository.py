@@ -1,5 +1,7 @@
 import json
+import shutil
 import subprocess
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -7,6 +9,7 @@ from fastapi.testclient import TestClient
 from skilldesk import prompt_catalog as catalog
 from skilldesk import prompt_files, prompts
 from skilldesk.config import config_dir
+from skilldesk.library import write_json
 from skilldesk.server import create_app
 
 
@@ -54,6 +57,73 @@ def test_working_tree_only_and_same_titles(http, prompt_checkout):
     assert http.post(url + "/publication", json={}).status_code in (404, 405)
 
 
+def test_creation_order_survives_edits_delete_restore_and_a_fresh_checkout(http, monkeypatch, tmp_path):
+    first, second, copy = (uuid4().hex for _ in range(3))
+    ticks = iter([1000.1, 1000.2, 2000, 3000, 4000])
+    monkeypatch.setattr(prompts, "time", SimpleNamespace(time=lambda: next(ticks)))
+
+    def save(key, revision, body):
+        result = http.put("/api/prompts/" + key, headers={"If-Match": str(revision)}, json={"body": body})
+        result.raise_for_status()
+        return result.json()
+
+    assert save(first, 0, "早一些")["createdAt"] == 1000.1
+    assert save(second, 0, "晚一些")["createdAt"] == 1000.2
+    edited = save(first, 1, "改了标题和内容")
+    assert (edited["updatedAt"], edited["createdAt"]) == (2000, 1000.1)
+    assert [p["id"] for p in http.get("/api/prompts").json()["items"]] == [second, first]
+    deleted = http.delete("/api/prompts/" + first, headers={"If-Match": "2"}).json()
+    assert save(first, deleted["revision"], edited["body"])["createdAt"] == 1000.1
+    assert save(copy, 0, edited["body"])["createdAt"] == 4000
+    assert save(copy, 0, edited["body"])["createdAt"] == 4000  # an idempotent retry
+
+    clone = tmp_path / "other-checkout"
+    shutil.copytree(catalog.PROJECT / "prompts", clone / "prompts")
+    monkeypatch.setattr(catalog, "PROJECT", clone)
+    items = http.get("/api/prompts").json()["items"]
+    assert [(p["id"], p["createdAt"]) for p in items] == [(copy, 4000), (second, 1000.2), (first, 1000.1)]
+
+
+def test_old_dates_use_stable_ids_and_known_local_saves(http, monkeypatch):
+    repo = catalog.PROJECT
+    git(repo, "init", "-q", "-b", "main")
+    old, newer, local, unknown = (uuid4().hex for _ in range(4))
+
+    def commit_catalog(when):
+        monkeypatch.setenv("GIT_COMMITTER_DATE", f"@{when} +0000")
+        git(repo, "add", "--", "prompts")
+        git(repo, "-c", "user.name=Tests", "-c", "user.email=test@example.invalid",
+            "commit", "-qm", "Catalog update", "--", "prompts")
+
+    root = seed([(old, "原名", "最早的条目")])
+    commit_catalog(1700000000)
+    git(repo, "switch", "-qc", "collection")
+    root = seed([(old, "后来改名", "编辑后的正文"), (newer, "第二条", "又一次提交")])
+    commit_catalog(1710000000)
+    git(repo, "switch", "-q", "main")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "@1715000000 +0000")
+    git(repo, "-c", "user.name=Tests", "-c", "user.email=test@example.invalid",
+        "merge", "--no-ff", "-qm", "Merge collection", "collection")
+    root = seed([(old, "后来改名", "编辑后的正文"), (newer, "第二条", "又一次提交"),
+                 (local, "旧版本地保存", "尚未提交"), (unknown, "外部导入", "无历史记录")])
+    manifest = root / "catalog.json"
+    entries = catalog.read_catalog(manifest.read_bytes())
+    original_files = {p: p.read_bytes() for p in root.rglob("*") if p.is_file() and p != manifest}
+    with prompt_files.working_files() as files:
+        write_json(files.history, {local: {"revision": 3, "updatedAt": 1720000000,
+                                           "digest": prompts.fingerprint(entries[local], "尚未提交")}})
+    response = http.get("/api/prompts").json()
+    assert [(p["id"], p["createdAt"]) for p in response["items"]] == [
+        (local, 1720000000), (newer, 1710000000), (old, 1700000000), (unknown, None)]
+    assert response["items"][0]["revision"] == 3
+    recovered = catalog.read_catalog(manifest.read_bytes())
+    for key, when in [(old, 1700000000), (newer, 1710000000), (local, 1720000000)]:
+        assert recovered[key].pop("createdAt") == when
+    assert recovered == entries
+    assert {p: p.read_bytes() for p in original_files} == original_files
+    assert http.get("/api/prompts").json() == response
+
+
 def test_direct_edit_move_delete_and_undo_preserve_file_and_credits(http):
     key = uuid4().hex
     root = seed([(key, "阅读", "原正文"), (uuid4().hex, "另一条", "另一条正文")])
@@ -97,6 +167,7 @@ def test_one_time_upgrade_preserves_existing_files_and_local_edits(http):
     migrated = http.get("/api/prompts").json()["items"]
     assert {item["body"] for item in migrated} == {"正文", "仓库版本", "本机版本", "添加"}
     assert next(item for item in migrated if item["id"] == same)["revision"] == 7
+    assert next(item for item in migrated if item["id"] == extra)["createdAt"] == 123
     assert (root / "学习/有改动.txt").read_text() == "仓库版本"
     assert any(item["title"].endswith("（旧库）") for item in migrated)
     http.delete("/api/prompts/" + extra, headers={"If-Match": "7"}).raise_for_status()
