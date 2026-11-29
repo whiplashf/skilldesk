@@ -34,6 +34,12 @@ class Prompt(PromptText):
     revision: int = Field(ge=1)
     updatedAt: float
     createdAt: float | None = None
+    favorite: bool = False
+
+
+class PromptFavorite(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    favorite: bool
 
 
 class ClassifiedPrompt(BaseModel):
@@ -48,6 +54,8 @@ class LegacyBook(BaseModel):
 
 
 def fingerprint(info: dict, body: str) -> str:
+    # A star can change while another window is editing the text or undoing a classification.
+    info = {key: value for key, value in info.items() if key != "favorite"}
     return hashlib.sha256(json.dumps([info, body], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
@@ -78,6 +86,7 @@ class PromptRepository:
             record["createdAt"] = created
             self.history[key] = record
             self.items[key] = Prompt(id=key, title=info["title"], category=info["category"], body=body,
+                                     favorite=info.get("favorite", False),
                                      revision=record["revision"], updatedAt=record["updatedAt"], createdAt=created)
         if dates_changed:
             self.files.put("catalog.json", catalog.catalog_bytes(self.entries).decode())
@@ -102,13 +111,16 @@ class PromptRepository:
                 return candidate
         raise ValueError("提示词文件名已被占用")
 
-    def save(self, item: Prompt, *, source: dict | None = None) -> None:
+    def save(self, item: Prompt, *, source: dict | None = None) -> Prompt:
         key = item.id
         old = self.entries.get(key)
         record = self.history.get(key, {})
-        prior = old or record.get("removed") or source
+        prior = old or record.get("removed")
         path = self.destination(item, source or prior)
-        info = {**(prior or {}), "title": item.title, "category": item.category, "path": path}
+        info = {**(prior or source or {}), "title": item.title, "category": item.category, "path": path}
+        if prior is None:
+            info.pop("favorite", None)  # A new ID starts with its own star, even when copying attribution.
+        item = item.model_copy(update={"favorite": info.get("favorite", False)})
         if item.createdAt is not None and info.get("createdAt") != item.createdAt:
             info["createdAt"] = item.createdAt
         self.files.put(path, item.body)
@@ -125,6 +137,20 @@ class PromptRepository:
         self.history[key] = {"revision": item.revision, "updatedAt": item.updatedAt, "createdAt": item.createdAt,
                              "digest": fingerprint(info, item.body)}
         self.items[key] = item
+        return item
+
+    def set_favorite(self, key: str, favorite: bool) -> None:
+        item = self.items.get(key)
+        if item is None:
+            raise HTTPException(404, "这条提示词已不存在")
+        if item.favorite == favorite:
+            return
+        if favorite:
+            self.entries[key]["favorite"] = True
+        else:
+            self.entries[key].pop("favorite", None)
+        self.items[key] = item.model_copy(update={"favorite": favorite})
+        self.index_changed = True
 
     def delete(self, key: str) -> int:
         position = list(self.entries).index(key)
@@ -286,6 +312,13 @@ def undo_prompt_classification(applied: list[ClassifiedPrompt]) -> dict[str, int
     return {"restored": restored, "skipped": len(applied) - restored}
 
 
+@router.put("/{prompt_id}/favorite")
+def set_prompt_favorite(prompt_id: UUID, change: PromptFavorite) -> PromptFavorite:
+    with repository() as repo:
+        repo.set_favorite(prompt_id.hex, change.favorite)
+    return change
+
+
 @router.put("/{prompt_id}")
 def save_prompt(prompt_id: UUID, draft: PromptText, if_match: int = Header(ge=0)) -> Prompt:
     key = prompt_id.hex
@@ -315,8 +348,7 @@ def save_prompt(prompt_id: UUID, draft: PromptText, if_match: int = Header(ge=0)
                 created = prompt_dates.timestamp(prompt_dates.first_additions(repo.files.project, {key}).get(key))
         item = Prompt(id=key, revision=revision + 1, updatedAt=now, createdAt=created,
                       title=title, category=category, body=draft.body)
-        repo.save(item)
-        return item
+        return repo.save(item)
 
 
 @router.delete("/{prompt_id}")

@@ -68,7 +68,7 @@ export interface CategoryGroup extends SkillCategory { count: number }
 export type ClassifiedSkill = Pick<SkillSummary, 'identity_key' | 'name' | 'realpath'> & { category: SkillCategory };
 
 export interface PromptText { title: string; category: string; body: string }
-export interface SavedPrompt extends PromptText { id: string; revision: number; updatedAt: number; createdAt: number | null }
+export interface SavedPrompt extends PromptText { id: string; revision: number; updatedAt: number; createdAt: number | null; favorite: boolean }
 
 export interface SkillSummary {
   category: SkillCategory & { manual: boolean };

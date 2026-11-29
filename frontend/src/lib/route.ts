@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 export type Route =
   | { name: 'library' }
   | { name: 'skill'; identityKey: string }
-  | { name: 'prompts' }
+  | { name: 'prompts'; favorites: boolean }
   | { name: 'tracking' }
   | { name: 'settings'; section: string }
   | { name: 'notFound'; raw: string };
@@ -11,6 +11,7 @@ export type Route =
 export const HASH = {
   library: '#/library',
   prompts: '#/prompts',
+  favoritePrompts: '#/prompts?view=favorites',
   tracking: '#/tracking/health',
   settings: '#/settings',
 } as const;
@@ -103,7 +104,7 @@ function parseRoute(hash: string): Route {
   if (head === 'tracking') {
     return { name: 'tracking' };
   }
-  if (head === 'prompts') return { name: 'prompts' };
+  if (head === 'prompts') return { name: 'prompts', favorites: new URLSearchParams(path.split('?')[1]).get('view') === 'favorites' };
   if (head === 'settings') {
     return { name: 'settings', section: new URLSearchParams(path.split('?')[1]).get('section') || '' };
   }

@@ -8,6 +8,8 @@
 .prompt-sidebar .scope-links { display: grid; }
 .prompt-sidebar .scope-links button { justify-content: space-between; overflow-wrap: anywhere; }
 .prompt-sidebar small { font: 12px var(--mono); }
+.prompt-scopes { display: grid; gap: 8px; }
+.prompt-category-links { border-top: 1px solid var(--line); padding-top: 8px; }
 .prompt-inbox { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px;
   margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .prompt-inbox:empty { display: none; }
@@ -40,6 +42,8 @@
 .prompt-row { border-top: 1px solid var(--line); padding: 16px 2px; min-width: 0; }
 .prompt-row:last-child { border-bottom: 1px solid var(--line); }
 .prompt-row-head { justify-content: space-between; }
+.prompt-row-head .prompt-star { position: static; flex: none; align-self: flex-start; width: 36px; height: 34px; font-size: 22px; }
+.prompt-star:focus-visible { outline: 2px solid var(--accent); }
 .prompt-toggle { flex: 1; display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 3px 0; overflow-wrap: anywhere;
   border: 0; background: none; text-align: start; color: var(--ink); cursor: pointer; font: inherit; }
 .prompt-toggle strong { display: block; font-size: 17px; line-height: 1.5; }
@@ -92,9 +96,13 @@
   .prompt-inbox-scope { justify-self: end; }
   .prompt-inbox .category-actions .button, .prompt-sidebar .prompt-inbox-scope button { min-height: 44px; }
   .prompt-inbox .category-feedback button { min-height: 36px; }
-  .prompt-sidebar .prompt-category-links { grid-area: categories; display: flex; flex-wrap: nowrap; min-width: 0;
-    gap: 3px; padding: 2px; overflow-x: auto; scrollbar-width: thin; }
-  .prompt-category-links button { flex: none; min-height: 36px; max-width: 65vw; padding: 4px 9px; gap: 6px; font-size: 13px; }
+  .prompt-scopes { grid-area: categories; display: flex; align-items: center; min-width: 0; gap: 5px; }
+  .prompt-sidebar .prompt-views { display: flex; flex: none; flex-wrap: nowrap; gap: 2px; }
+  .prompt-sidebar .prompt-category-links { display: flex; flex-wrap: nowrap; min-width: 0;
+    gap: 3px; padding: 2px 2px 2px 5px; border: 0; border-left: 1px solid var(--line); overflow-x: auto; scrollbar-width: thin; }
+  .prompt-scopes button { flex: none; min-height: 36px; max-width: 65vw; padding: 4px 8px; gap: 5px; font-size: 13px; }
+  .prompt-row-head { gap: 6px; }
+  .prompt-row-head .prompt-star { width: 44px; height: 44px; }
   .prompt-sheet { padding: 19px 15px 38px; }
   .prompt-body { margin-left: 0; }
 }

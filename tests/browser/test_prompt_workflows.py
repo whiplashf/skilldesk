@@ -1,6 +1,7 @@
 import subprocess
 from types import SimpleNamespace
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from playwright.sync_api import expect
 from skilldesk import prompts
@@ -34,6 +35,71 @@ def test_recent_additions_stay_in_order_after_edit_filter_and_reload(page, monke
     expect(recent.locator("time").last).to_have_attribute("datetime", "2024-01-01T00:00:00.000Z")
     expect(recent.locator("time").last).to_contain_text("添加")
     assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_favorite_view_is_global_searchable_and_bookmarkable_on_mobile(page):
+    tab, _ = page
+    tab.set_viewport_size({"width": 320, "height": 740})
+    headers = {"X-Skilldesk-Token": tab.request.get("/api/session").json()["token"], "If-Match": "0"}
+    for title, category, body in [("周报", "写作", "归纳进展"), ("表单检查", "设计", "检查反馈"), ("旅行", "计划", "制作路书")]:
+        assert tab.request.put("/api/prompts/" + uuid4().hex, headers=headers,
+                               data={"title": title, "category": category, "body": body}).ok
+    tab.goto("/#/prompts", wait_until="networkidle")
+    views = tab.get_by_role("group", name="提示词范围")
+    rows = tab.get_by_role("list", name="最近添加")
+    views.get_by_role("button", name="已收藏 0").click()
+    expect(tab.get_by_text("还没有收藏提示词", exact=True)).to_be_visible()
+    tab.get_by_role("button", name="查看全部提示词").click()
+    rows.get_by_role("button", name="收藏 周报", exact=True).press("Enter")
+    expect(views.get_by_role("button", name="已收藏 1")).to_be_visible()
+    expect(rows.get_by_role("button", name="周报", exact=True)).to_have_attribute("aria-expanded", "false")
+    rows.get_by_role("button", name="收藏 表单检查", exact=True).click()
+    expect(views.get_by_role("button", name="已收藏 2")).to_be_visible()
+    tab.get_by_role("button", name="计划 1").click()
+    expect(rows.locator("strong")).to_have_text(["旅行"])
+    rail = tab.locator(".prompt-category-links")
+    rail.evaluate("el => { el.scrollLeft = el.scrollWidth }")
+    favorites = views.get_by_role("button", name="已收藏 2")
+    expect(favorites).to_be_in_viewport(ratio=1)
+    favorites.click()
+    expect(rows.locator("strong")).to_have_text(["表单检查", "周报"])
+    assert tab.url.endswith("#/prompts?view=favorites")
+    tab.reload()
+    expect(favorites).to_have_attribute("aria-pressed", "true")
+    search = tab.get_by_role("searchbox")
+    search.fill("归纳")
+    expect(rows.locator("strong")).to_have_text(["周报"])
+    rows.get_by_role("button", name="复制 周报").click()
+    expect(rows.get_by_text("已复制", exact=True)).to_be_visible()
+    search.fill("路书")
+    expect(tab.get_by_text("收藏中没有匹配的提示词")).to_be_visible()
+    tab.get_by_role("button", name="清除搜索").click()
+    rows.get_by_role("button", name="取消收藏 周报", exact=True).click()
+    expect(rows.locator("strong")).to_have_text(["表单检查"])
+    rows.get_by_role("button", name="取消收藏 表单检查", exact=True).click()
+    expect(tab.get_by_text("还没有收藏提示词", exact=True)).to_be_visible()
+    tab.get_by_role("button", name="撤销", exact=True).click()
+    expect(rows.locator("strong")).to_have_text(["表单检查"])
+    expect(views.get_by_role("button", name="已收藏 1")).to_have_attribute("aria-pressed", "true")
+    assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    tab.reload()
+    expect(rows.locator("strong")).to_have_text(["表单检查"])
+
+
+def test_failed_star_keeps_prompt_visible_and_can_be_retried(page):
+    tab, _ = page
+    tab.goto("/#/prompts")
+    tab.get_by_role("button", name="新建提示词").click()
+    tab.get_by_label("提示词正文").fill("待收藏")
+    tab.get_by_role("button", name="保存提示词").click()
+    star = tab.get_by_role("button", name="收藏 待收藏", exact=True)
+    tab.route("**/favorite", lambda route: route.fulfill(status=500, json={"detail": "收藏保存失败"}), times=1)
+    star.click()
+    expect(tab.get_by_role("alert")).to_have_text("收藏保存失败")
+    expect(star).to_have_attribute("aria-pressed", "false")
+    tab.get_by_role("button", name="重试", exact=True).click()
+    expect(tab.get_by_role("button", name="已收藏 1")).to_be_visible()
+    expect(tab.get_by_role("alert")).to_have_count(0)
 
 
 def test_save_to_working_tree_without_publishing(page, prompt_checkout):

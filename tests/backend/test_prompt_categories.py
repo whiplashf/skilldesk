@@ -122,6 +122,7 @@ def test_classification_and_undo_respect_concurrent_edits(client, monkeypatch):
             assert started.wait(10)
             assert client.post(BASE + "/classify").status_code == 409
             save(client, "改写", "另一窗口的正文", "手工", edited)
+            client.put(f"{BASE}/{untouched['id']}/favorite", json={"favorite": True}).raise_for_status()
             client.delete(f"{BASE}/{removed['id']}", headers={"If-Match": "1"}).raise_for_status()
         finally:
             resume.set()
@@ -129,8 +130,11 @@ def test_classification_and_undo_respect_concurrent_edits(client, monkeypatch):
     assert (result["classified"], result["skipped"], result["remaining"]) == (2, 2, 0)
     latest = {p["id"]: p for p in client.get(BASE).json()["items"]}
     assert latest[edited["id"]]["category"] == "手工" and removed["id"] not in latest
+    assert latest[untouched["id"]]["favorite"]
+    client.put(f"{BASE}/{untouched['id']}/favorite", json={"favorite": False}).raise_for_status()
     save(client, next_edit["title"], "后续编辑", "写作", latest[next_edit["id"]])
     assert client.post(BASE + "/undo-classification", json=result["applied"]).json() == {"restored": 1, "skipped": 1}
     latest = {p["id"]: p for p in client.get(BASE).json()["items"]}
     assert latest[next_edit["id"]]["body"] == "后续编辑" and latest[next_edit["id"]]["category"] == "写作"
     assert latest[untouched["id"]]["category"] == ""
+    assert not latest[untouched["id"]]["favorite"]

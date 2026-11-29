@@ -57,6 +57,55 @@ def test_working_tree_only_and_same_titles(http, prompt_checkout):
     assert http.post(url + "/publication", json={}).status_code in (404, 405)
 
 
+def test_favorite_travels_with_catalog_and_survives_edits_and_restore(http, monkeypatch, tmp_path):
+    key, other = uuid4().hex, uuid4().hex
+    root = seed([(key, "阅读", "原文\r\n"), (other, "笔记", "另一条")])
+    url = "/api/prompts/" + key
+    items = http.get("/api/prompts").json()["items"]
+    before = next(item for item in items if item["id"] == key)
+    assert not any(item["favorite"] for item in items)
+    body_file = root / "学习/阅读.txt"
+    modified = body_file.stat().st_mtime_ns
+    for _ in range(2):
+        assert http.put(url + "/favorite", json={"favorite": True}).json() == {"favorite": True}
+    starred = next(item for item in http.get("/api/prompts").json()["items"] if item["id"] == key)
+    assert starred == {**before, "favorite": True}
+    assert body_file.stat().st_mtime_ns == modified and body_file.read_bytes() == "原文\r\n".encode()
+    manifest = catalog.read_catalog((root / "catalog.json").read_bytes())
+    assert manifest[key]["favorite"] is True and "favorite" not in manifest[other]
+    assert "★ [阅读]" in (root / "README.md").read_text()
+
+    # A draft opened before the star can still save text and move the prompt.
+    draft = {"title": "做读书卡", "category": "阅读笔记", "body": "摘录关键原文"}
+    edited = http.put(url, headers={"If-Match": str(before["revision"])}, json=draft).json()
+    assert edited["favorite"] and edited["createdAt"] == before["createdAt"]
+    assert catalog.read_catalog((root / "catalog.json").read_bytes())[key]["author"] == "原作者"
+    clone = tmp_path / "cloned-checkout"
+    shutil.copytree(root, clone / "prompts")
+    with monkeypatch.context() as patch:
+        patch.setattr(catalog, "PROJECT", clone)
+        assert [item["id"] for item in http.get("/api/prompts").json()["items"] if item["favorite"]] == [key]
+    deleted = http.delete(url, headers={"If-Match": str(edited["revision"])}).json()
+    assert http.put(url + "/favorite", json={"favorite": True}).status_code == 404
+    restored = http.put(url, headers={"If-Match": str(deleted["revision"])}, json=draft).json()
+    assert restored["favorite"] and restored["body"] == draft["body"]
+    for _ in range(2):
+        assert http.put(url + "/favorite", json={"favorite": False}).json() == {"favorite": False}
+    assert "favorite" not in catalog.read_catalog((root / "catalog.json").read_bytes())[key]
+    assert "★" not in (root / "README.md").read_text()
+
+
+def test_favorite_accepts_only_an_explicit_boolean_on_an_existing_prompt(http):
+    key = uuid4().hex
+    seed([(key, "原提示词", "正文")])
+    url = f"/api/prompts/{key}/favorite"
+    assert http.put(url, json={"favorite": True}, headers={"X-Skilldesk-Token": ""}).status_code == 403
+    for data in ({}, {"favorite": "false"}, {"favorite": True, "body": "替换"}):
+        assert http.put(url, json=data).status_code == 422
+    item, = http.get("/api/prompts").json()["items"]
+    assert not item["favorite"] and item["body"] == "正文"
+
+
 def test_creation_order_survives_edits_delete_restore_and_a_fresh_checkout(http, monkeypatch, tmp_path):
     first, second, copy = (uuid4().hex for _ in range(3))
     ticks = iter([1000.1, 1000.2, 2000, 3000, 4000])

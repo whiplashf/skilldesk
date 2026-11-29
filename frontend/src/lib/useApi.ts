@@ -9,6 +9,7 @@ export type AsyncState<T> =
 interface AsyncResult<T> {
   state: AsyncState<T>;
   reload: () => void;
+  updateData: (update: (current: T) => T) => void;
 }
 
 const LOADING = { status: 'loading', data: null, error: null } as const;
@@ -63,5 +64,9 @@ export function useApi<T>(
     setAttempt((value) => value + 1);
   }, []);
 
-  return { state, reload };
+  const updateData = useCallback((update: (current: T) => T) => {
+    setState(previous => previous.status === 'ready' ? { ...previous, data: update(previous.data) } : previous);
+  }, []);
+
+  return { state, reload, updateData };
 }

@@ -51,7 +51,7 @@ def read_catalog(data: bytes) -> dict[str, dict]:
     seen = set()
     for key, info in catalog["items"].items():
         if (UUID(key).hex != key or not isinstance(info["title"], str) or not isinstance(info["category"], str)
-                or not info["title"].strip()):
+                or not info["title"].strip() or not isinstance(info.get("favorite", False), bool)):
             raise ValueError("提示词索引条目无效")
         validate_path(info["path"])
         path = info["path"].casefold()
@@ -78,7 +78,8 @@ def index_bytes(items: dict[str, dict], previous: bytes | None = None) -> bytes:
         lines.extend(["", f"## {label(category)}", ""])
         for item in group:
             credit = " · 数字生命卡兹克" if item.get("source") == ARTICLE and "卡兹克" not in item["title"] else ""
-            lines.append(f"- [{label(item['title'])}]({quote(item['path'])}){credit}")
+            star = "★ " if item.get("favorite") else ""
+            lines.append(f"- {star}[{label(item['title'])}]({quote(item['path'])}){credit}")
     article_count = sum(item.get("source") == ARTICLE for item in items.values())
     if article_count:
         article = f"[《都 Agent 时代了，我还是想分享给你这 12 个我最常用的 Prompt》]({ARTICLE})"

@@ -58,6 +58,8 @@ export const api = {
     writeJson<{ restored: number; skipped: number }>('/api/prompts/undo-classification', 'POST', applied),
   savePrompt: (id: string, draft: PromptText, revision: number) =>
     writeJson<SavedPrompt>('/api/prompts/' + encodeURIComponent(id), 'PUT', draft, revision),
+  setPromptFavorite: (id: string, favorite: boolean) =>
+    writeJson<{ favorite: boolean }>('/api/prompts/' + encodeURIComponent(id) + '/favorite', 'PUT', { favorite }),
   deletePrompt: (item: SavedPrompt) =>
     writeJson<{ revision: number }>('/api/prompts/' + encodeURIComponent(item.id), 'DELETE', undefined, item.revision),
   installRoots: (signal: AbortSignal) =>

@@ -73,7 +73,7 @@ export function App() {
             onOpenSkill={openSkill}
           />
         ) : route.name === 'prompts' ? (
-          <PromptsPage />
+          <PromptsPage favoritesOnly={route.favorites} />
         ) : route.name === 'tracking' ? (
           <TrackingPage generation={health.state.data?.meta.generation ?? ''} onScanned={health.reload} onOpenSkill={openSkill} />
         ) : route.name === 'settings' ? (

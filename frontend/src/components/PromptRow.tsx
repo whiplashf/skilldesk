@@ -8,12 +8,14 @@ interface Props {
   expanded: boolean;
   showCategory: boolean;
   busy: boolean;
+  pendingFavorite?: boolean;
+  onFavorite: () => void;
   onToggle: () => void;
   onEdit: () => void;
   onDelete: () => void;
 }
 
-export function PromptRow({ item, expanded, showCategory, busy, onToggle, onEdit, onDelete }: Props) {
+export function PromptRow({ item, expanded, showCategory, busy, pendingFavorite, onFavorite, onToggle, onEdit, onDelete }: Props) {
   const [copied, setCopied] = useState(false);
   const [manual, setManual] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -32,6 +34,8 @@ export function PromptRow({ item, expanded, showCategory, busy, onToggle, onEdit
     window.clearTimeout(reset.current);
     if (success) reset.current = window.setTimeout(() => setCopied(false), 2200);
   }
+  const starred = pendingFavorite ?? item.favorite;
+  const starLabel = (starred ? '取消收藏 ' : '收藏 ') + item.title;
   return <li className={'prompt-row' + (expanded ? ' is-open' : '')}>
     <div className="prompt-row-head">
       <button type="button" className="prompt-toggle" aria-expanded={expanded} aria-controls={'prompt-' + item.id}
@@ -45,6 +49,9 @@ export function PromptRow({ item, expanded, showCategory, busy, onToggle, onEdit
           </small>
         </span>
       </button>
+      <button type="button" className="row-star prompt-star" aria-label={starLabel} title={starLabel}
+        aria-pressed={starred} aria-busy={pendingFavorite !== undefined} disabled={busy || pendingFavorite !== undefined}
+        onClick={onFavorite}>{starred ? '★' : '☆'}</button>
       <button type="button" className="button prompt-copy" aria-label={'复制 ' + item.title} onClick={() => void copy()}>
         <span aria-live="polite">{copied ? '已复制' : '复制'}</span></button>
     </div>
