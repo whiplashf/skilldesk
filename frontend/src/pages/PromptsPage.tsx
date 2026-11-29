@@ -3,6 +3,7 @@ import { api } from '../api/endpoints';
 import { describeError } from '../api/client';
 import type { SavedPrompt } from '../api/types';
 import { ActionNotice, type Notice } from '../components/ActionNotice';
+import { ClassificationActions } from '../components/ClassificationActions';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorState } from '../components/ErrorState';
 import { PageHeader } from '../components/PageHeader';
@@ -10,6 +11,10 @@ import { hasNewPromptDraft, PromptEditor } from '../components/PromptEditor';
 import { PromptRow } from '../components/PromptRow';
 import { registerSearchFocus } from '../lib/searchFocus';
 import { useApi } from '../lib/useApi';
+
+function groupName(name: string) {
+  return name.trim() === '未分类' ? '' : name.trim();
+}
 
 export function PromptsPage() {
   const { state, reload } = useApi(api.prompts, [], true);
@@ -28,18 +33,21 @@ export function PromptsPage() {
 
   const items = state.data?.items ?? [];
   const counts = new Map<string, number>();
-  for (const item of items) counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
+  for (const item of items) {
+    const name = groupName(item.category);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
   const categories = [...counts.keys()].sort((a, b) => a && b ? a.localeCompare(b, 'zh-CN') : Number(!a) - Number(!b));
   const activeCategory = category !== null && counts.has(category) ? category : null;
   const term = query.trim().toLowerCase();
   const matches = (item: SavedPrompt) => !term || [item.title, item.category, item.body].some(s => s.toLowerCase().includes(term));
-  const results = items.filter(item => (activeCategory === null || item.category === activeCategory) && matches(item));
+  const results = items.filter(item => (activeCategory === null || groupName(item.category) === activeCategory) && matches(item));
   const openId = expanded === undefined && results.length === 1 ? results[0]?.id : expanded;
   function selectCategory(value: string | null) {
     setCategory(value); setExpanded(undefined);
   }
   function show(item: SavedPrompt) {
-    if (activeCategory !== null) setCategory(item.category);
+    if (activeCategory !== null) setCategory(groupName(item.category));
     if (!matches(item)) setQuery('');
     setExpanded(item.id);
   }
@@ -86,6 +94,9 @@ export function PromptsPage() {
             onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); setQuery(''); } }} /><kbd aria-hidden="true">/</kbd></label>
         <span className="pane-count" aria-live="polite">{results.length} 条</span>
       </div>}
+      <div className="prompt-classification">
+        <ClassificationActions kind="prompts" pending={counts.get('') ?? 0} onRefresh={reload} />
+      </div>
       {notice && <ActionNotice note={notice} busy={busy} close={() => setNotice(undefined)} />}
       {state.status === 'loading' ? <p role="status">正在读取提示词…</p>
         : state.status === 'error' ? <ErrorState message={state.error} onRetry={reload} />

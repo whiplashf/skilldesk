@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError, describeError } from '../api/client';
 import { api } from '../api/endpoints';
 import type { PromptText, SavedPrompt } from '../api/types';
+import { CategorySetup } from './ClassificationActions';
+import { promptClassificationHint } from './TranslationSettings';
 
 type Draft = PromptText & { id: string; revision: number };
 const prefix = 'skilldesk.prompt-draft.';
@@ -47,17 +49,54 @@ export function PromptEditor({ item, category, categories, onClose, onSaved }: P
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestionNote, setSuggestionNote] = useState('');
+  const [suggestionError, setSuggestionError] = useState<number>();
+  const [previousCategory, setPreviousCategory] = useState<string>();
+  const [setup, setSetup] = useState(false);
+  const request = useRef<AbortController | undefined>(undefined);
   const dialog = useRef<HTMLDialogElement>(null);
   const body = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const node = dialog.current;
     node?.showModal(); body.current?.focus();
-    return () => node?.close();
+    return () => { request.current?.abort(); node?.close(); };
   }, []);
-  function change(field: keyof PromptText, value: string) {
+  function cancelSuggestion() {
+    request.current?.abort();
+    request.current = undefined;
+    setSuggesting(false); setSuggestionNote(''); setSuggestionError(undefined); setPreviousCategory(undefined);
+  }
+  function writeField(field: keyof PromptText, value: string) {
     const next = { ...draft, [field]: value };
     setDraft(next);
     keepDraft(key, next);
+  }
+  function change(field: keyof PromptText, value: string) {
+    cancelSuggestion();
+    writeField(field, value);
+  }
+  async function suggest() {
+    if (busy || !draft.body.trim() || request.current) return;
+    cancelSuggestion();
+    const controller = new AbortController();
+    request.current = controller;
+    setSuggesting(true);
+    try {
+      const { category } = await api.suggestPromptCategory({ title: draft.title, body: draft.body }, controller.signal);
+      if (controller.signal.aborted) return;
+      if (category === draft.category) setSuggestionNote('AI 也建议使用当前分类');
+      else {
+        setPreviousCategory(draft.category); writeField('category', category);
+        setSuggestionNote('建议使用「' + category + '」，保存后生效');
+      }
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      if (err instanceof ApiError && err.status === 501) setSetup(true);
+      else { setSuggestionError(err instanceof ApiError ? err.status : 0); setSuggestionNote(describeError(err)); }
+    } finally {
+      if (!controller.signal.aborted) { request.current = undefined; setSuggesting(false); }
+    }
   }
   function close(discard = false) {
     if (discard || !dirty) keepDraft(key);
@@ -65,6 +104,7 @@ export function PromptEditor({ item, category, categories, onClose, onSaved }: P
   }
   async function save(asCopy = false) {
     if (busy || !draft.body.trim()) return;
+    cancelSuggestion();
     setBusy(true); setError('');
     try {
       const pending = asCopy ? { ...draft, id: makeId(), revision: 0 } : draft;
@@ -78,7 +118,7 @@ export function PromptEditor({ item, category, categories, onClose, onSaved }: P
       if (err instanceof ApiError && err.status === 409) setConflict(true);
     } finally { setBusy(false); }
   }
-  return <dialog ref={dialog} className="prompt-dialog" aria-labelledby="prompt-editor-title"
+  return <><dialog ref={dialog} className="prompt-dialog" aria-labelledby="prompt-editor-title"
     onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
     <form className="prompt-form" onSubmit={e => { e.preventDefault(); void save(conflict); }}>
       <h2 id="prompt-editor-title">{item ? '编辑提示词' : '新建提示词'}</h2>
@@ -86,10 +126,22 @@ export function PromptEditor({ item, category, categories, onClose, onSaved }: P
         placeholder="粘贴或写下要反复使用的提示词…" onChange={e => change('body', e.target.value)} /></label>
       <div className="prompt-fields">
         <label>标题<input disabled={busy} maxLength={120} placeholder="留空时使用正文首行" value={draft.title} onChange={e => change('title', e.target.value)} /></label>
-        <label>分类<input disabled={busy} maxLength={80} list={categories.length ? 'prompt-categories' : undefined} placeholder="选择或输入分类" value={draft.category}
-          onChange={e => change('category', e.target.value)} /></label>
+        <div className="prompt-category-field">
+          <div className="prompt-category-label"><label htmlFor="prompt-category">分类</label>
+            {draft.body.trim() && <button type="button" className="link-button" disabled={busy}
+              title={promptClassificationHint} onClick={suggesting ? cancelSuggestion : () => void suggest()}>
+              {suggesting ? '取消建议' : 'AI 建议分类'}</button>}</div>
+          <input id="prompt-category" disabled={busy} maxLength={80} list={categories.length ? 'prompt-categories' : undefined}
+            placeholder="选择或输入分类" value={draft.category} onChange={e => change('category', e.target.value)} />
+        </div>
         {categories.length > 0 && <datalist id="prompt-categories">{categories.map(name => <option key={name} value={name} />)}</datalist>}
       </div>
+      {(suggesting || suggestionNote) && <div className="prompt-suggestion">
+        <span role={suggestionError === undefined ? 'status' : 'alert'}>{suggesting ? 'AI 正在建议分类…' : suggestionNote}</span>
+        {previousCategory !== undefined && <button type="button" className="link-button"
+          onClick={() => change('category', previousCategory)}>撤销建议</button>}
+        {suggestionError === 502 && <button type="button" className="link-button" onClick={() => setSetup(true)}>检查 AI 设置</button>}
+      </div>}
       {error && <p className="action-message" role="alert">{error}{conflict && '。可以将当前草稿另存为副本。'}</p>}
       <p className="prompt-save-location">保存到仓库的 <code>prompts/</code>，随项目一起提交和推送。</p>
       <div className="prompt-form-actions">
@@ -99,5 +151,7 @@ export function PromptEditor({ item, category, categories, onClose, onSaved }: P
           {busy ? '正在保存…' : conflict ? '另存为副本' : item && item.id !== draft.id ? '保存副本' : '保存提示词'}</button>
       </div>
     </form>
-  </dialog>;
+  </dialog>
+    {setup && <CategorySetup kind="prompts" onClose={() => setSetup(false)} onReady={() => { setSetup(false); void suggest(); }} />}
+  </>;
 }

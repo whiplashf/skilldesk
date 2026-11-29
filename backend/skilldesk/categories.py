@@ -10,7 +10,7 @@ from collections import Counter
 import httpx
 
 from . import library
-from .ai import NotConfigured, chat_json, configuration
+from .ai import NotConfigured, category_choices, chat_json, configuration
 from .config import config_dir
 from .markdown import split_frontmatter
 from .scan import read_body
@@ -100,19 +100,10 @@ def _classify(rows: dict, settings: dict) -> dict[str, str]:
     )
     with httpx.Client(timeout=60) as client:
         answer = chat_json(client, settings, instruction, payload)
-    if not isinstance(answer, list) or len(answer) != len(rows):
-        raise ValueError("AI 返回的分类数量不匹配")
-    keys = list(rows)
-    results = {}
-    for item in answer:
-        if not isinstance(item, dict):
-            raise TypeError("AI 返回了无效分类")
-        i, category = item.get("id"), item.get("category")
-        if (type(i) is not int or not 0 <= i < len(keys) or keys[i] in results
-                or not isinstance(category, str) or category not in LABELS):
-            raise ValueError("AI 返回了无效分类")
-        results[keys[i]] = category
-    return results
+    choices = category_choices(answer, len(rows))
+    if any(name not in LABELS for name in choices):
+        raise ValueError("AI 返回了无效分类")
+    return dict(zip(rows, choices))
 
 
 def classify_next(conn: sqlite3.Connection, assets: dict) -> dict[str, int]:

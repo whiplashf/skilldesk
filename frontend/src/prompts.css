@@ -17,6 +17,8 @@
 .prompt-search, .prompt-row-head, .prompt-row-actions, .prompt-form-actions { display: flex; align-items: center; gap: 12px; }
 .prompt-search { margin-bottom: 17px; }
 .prompt-search .pane-count { flex: none; }
+.prompt-classification:not(:empty) { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin: 0 0 14px; }
+.prompt-classification .category-actions, .prompt-classification .category-feedback { margin: 0; }
 .prompt-sheet .library-notice { margin: 0 0 14px; padding-inline: 12px; }
 .prompt-list { list-style: none; margin: 0; padding: 0; }
 .prompt-row { border-top: 1px solid var(--line); padding: 16px 2px; min-width: 0; }
@@ -46,6 +48,11 @@
 .prompt-form textarea, .prompt-manual textarea { resize: vertical; }
 .prompt-form textarea:focus-visible, .prompt-manual textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .prompt-fields { display: grid; grid-template-columns: 3fr 2fr; gap: 12px; }
+.prompt-category-field { display: grid; gap: 5px; min-width: 0; }
+.prompt-category-label, .prompt-suggestion { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.prompt-category-label { justify-content: space-between; }
+.prompt-category-label .link-button, .prompt-suggestion { font-size: 13px; }
+.prompt-suggestion { color: var(--ink-2); }
 .prompt-form-actions { justify-content: flex-end; flex-wrap: wrap; }
 .prompt-save-location { margin: 0; color: var(--ink-2); font-size: 13px; }
 .discard-draft { margin-right: auto; color: var(--ink-3); }

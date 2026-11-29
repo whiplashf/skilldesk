@@ -34,6 +34,14 @@ export interface SkillQuery {
 
 export const PAGE_SIZE = 50;
 
+export type ClassificationReceipt = Pick<SavedPrompt, 'id' | 'revision'>;
+export interface ClassificationBatch {
+  classified: number;
+  remaining: number;
+  skipped?: number;
+  applied?: (ClassificationReceipt & { category: string })[];
+}
+
 /** `identity_key` contains `:`, `/` and `@`, so it is always percent-encoded as one segment. */
 function skillPath(identityKey: string): string {
   return `/api/skill/${encodeURIComponent(identityKey)}`;
@@ -41,6 +49,11 @@ function skillPath(identityKey: string): string {
 
 export const api = {
   prompts: (signal?: AbortSignal) => getJson<{ items: SavedPrompt[]; catalogUrl?: string }>('/api/prompts', signal),
+  classifyPrompts: () => writeJson<ClassificationBatch>('/api/prompts/classify', 'POST'),
+  suggestPromptCategory: (draft: Pick<PromptText, 'body' | 'title'>, signal: AbortSignal) =>
+    writeJson<{ category: string }>('/api/prompts/suggest-category', 'POST', draft, undefined, signal),
+  undoPromptClassification: (applied: ClassificationReceipt[]) =>
+    writeJson<{ restored: number; skipped: number }>('/api/prompts/undo-classification', 'POST', applied),
   savePrompt: (id: string, draft: PromptText, revision: number) =>
     writeJson<SavedPrompt>('/api/prompts/' + encodeURIComponent(id), 'PUT', draft, revision),
   deletePrompt: (item: SavedPrompt) =>
@@ -61,7 +74,7 @@ export const api = {
   patch: (item: SkillSummary, changes: AssetChanges) =>
     writeJson<SkillSummary>('/api/assets/' + encodeURIComponent(item.identity_key), 'PATCH', changes, item.libraryRevision),
   translate: (key: string) => writeJson<{ html: string; cached: boolean }>('/api/ai/translate', 'POST', { identity_key: key }),
-  classify: () => writeJson<{ classified: number; remaining: number }>('/api/ai/classify', 'POST'),
+  classify: () => writeJson<ClassificationBatch>('/api/ai/classify', 'POST'),
   checkVersion: (key: string) => writeJson<VersionStatus>('/api/check', 'POST', { identity_key: key, force: true }),
   checkAll: (signal: AbortSignal) =>
     writeJson<LibraryUpdateReport>('/api/check-all', 'POST', undefined, undefined, signal),

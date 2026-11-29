@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import time
 from contextlib import contextmanager
 from typing import Literal
@@ -12,11 +13,13 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import prompt_catalog as catalog
+from . import prompt_categories
 from .config import config_dir
 from .library import read_json, write_json, writing
 from .prompt_files import PromptFiles, working_files
 
 router = APIRouter(prefix="/api/prompts", tags=["prompts"])
+_classifying = threading.Lock()
 
 
 class PromptText(BaseModel):
@@ -30,6 +33,11 @@ class Prompt(PromptText):
     id: str
     revision: int = Field(ge=1)
     updatedAt: float
+
+
+class ClassifiedPrompt(BaseModel):
+    id: UUID
+    revision: int = Field(ge=1)
 
 
 class LegacyBook(BaseModel):
@@ -88,7 +96,7 @@ class PromptRepository:
         old = self.entries.get(key)
         record = self.history.get(key, {})
         prior = old or record.get("removed") or source
-        path = self.destination(item, prior)
+        path = self.destination(item, source or prior)
         info = {**(prior or {}), "title": item.title, "category": item.category, "path": path}
         self.files.put(path, item.body)
         if old and old["path"] != path:
@@ -190,6 +198,63 @@ def list_prompts():
     if url := catalog.github_catalog_url():
         response["catalogUrl"] = url
     return response
+
+
+@router.post("/suggest-category")
+def suggest_prompt_category(draft: PromptText) -> dict[str, str]:
+    if not draft.body.strip():
+        raise HTTPException(400, "请先填写提示词正文")
+    with repository() as repo:
+        names = prompt_categories.vocabulary(repo.items.values())
+    return {"category": prompt_categories.suggest([draft], names)[0]}
+
+
+@router.post("/classify")
+def classify_prompts():
+    if not _classifying.acquire(blocking=False):
+        raise HTTPException(409, "另一窗口正在整理提示词，请稍后重试")
+    try:
+        with repository() as repo:
+            candidates = [p for p in repo.items.values() if prompt_categories.uncategorized(p.category)]
+            batch = candidates[:prompt_categories.BATCH_SIZE]
+            names = prompt_categories.vocabulary(repo.items.values())
+        if not batch:
+            return {"classified": 0, "remaining": 0, "skipped": 0, "applied": []}
+        # Release the checkout lock while waiting for the model. Edits in other tabs take precedence.
+        choices = prompt_categories.suggest(batch, names)
+        applied = []
+        with repository() as repo:
+            names_by_key = {name.casefold(): name for name in prompt_categories.vocabulary(repo.items.values())}
+            for before, choice in zip(batch, choices):
+                current = repo.items.get(before.id)
+                if current is None or current.revision != before.revision:
+                    continue
+                original = repo.entries[current.id]
+                item = current.model_copy(update={"category": names_by_key.setdefault(choice.casefold(), choice),
+                                                  "revision": current.revision + 1})
+                repo.save(item)
+                repo.history[item.id]["beforeAiCategory"] = original
+                applied.append({"id": item.id, "revision": item.revision, "category": item.category})
+            remaining = sum(prompt_categories.uncategorized(p.category) for p in repo.items.values())
+        return {"classified": len(applied), "remaining": remaining, "skipped": len(batch) - len(applied), "applied": applied}
+    finally:
+        _classifying.release()
+
+
+@router.post("/undo-classification")
+def undo_prompt_classification(applied: list[ClassifiedPrompt]) -> dict[str, int]:
+    restored = 0
+    with repository() as repo:
+        for receipt in applied:
+            key = receipt.id.hex
+            original = repo.history.get(key, {}).get("beforeAiCategory")
+            item = repo.items.get(key)
+            if not original or item is None or item.revision != receipt.revision:
+                continue
+            repo.save(item.model_copy(update={"category": original["category"], "revision": item.revision + 1}),
+                      source=original)
+            restored += 1
+    return {"restored": restored, "skipped": len(applied) - restored}
 
 
 @router.put("/{prompt_id}")

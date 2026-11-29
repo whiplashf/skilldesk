@@ -1,4 +1,4 @@
-"""Configuration and JSON requests shared by skill classification and translation."""
+"""AI service configuration, JSON requests and classification response validation."""
 
 import json
 import os
@@ -69,7 +69,7 @@ def configure(base_url: str, model: str, api_key: str | None) -> dict:
     return public_settings()
 
 
-def chat_json(client: httpx.Client, settings: dict, instruction: str, inputs: list):
+def chat_json(client: httpx.Client, settings: dict, instruction: str, inputs: list | dict):
     response = client.post(
         settings["baseUrl"].rstrip("/") + "/chat/completions",
         headers={"Authorization": "Bearer " + settings["apiKey"]} if settings["apiKey"] else {},
@@ -89,3 +89,18 @@ def chat_json(client: httpx.Client, settings: dict, instruction: str, inputs: li
     if answer.startswith("\x60\x60\x60"):
         answer = re.sub(r"^\x60{3}(?:json)?\s*|\s*\x60{3}$", "", answer)
     return json.loads(answer)
+
+
+def category_choices(answer, count: int) -> list[str]:
+    if not isinstance(answer, list) or len(answer) != count:
+        raise ValueError("AI 返回的分类数量不匹配")
+    choices = {}
+    for item in answer:
+        if not isinstance(item, dict):
+            raise TypeError("AI 返回了无效分类")
+        index, name = item.get("id"), item.get("category")
+        if (type(index) is not int or not 0 <= index < count or index in choices
+                or not isinstance(name, str) or not name.strip()):
+            raise ValueError("AI 返回了无效分类")
+        choices[index] = name
+    return [choices[index] for index in range(count)]
