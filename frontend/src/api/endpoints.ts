@@ -35,11 +35,12 @@ export interface SkillQuery {
 export const PAGE_SIZE = 50;
 
 export type ClassificationReceipt = Pick<SavedPrompt, 'id' | 'revision'>;
+export type ClassifiedPrompt = ClassificationReceipt & { category: string };
 export interface ClassificationBatch {
   classified: number;
   remaining: number;
   skipped?: number;
-  applied?: (ClassificationReceipt & { category: string })[];
+  applied?: ClassifiedPrompt[];
 }
 
 /** `identity_key` contains `:`, `/` and `@`, so it is always percent-encoded as one segment. */

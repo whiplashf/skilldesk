@@ -1,4 +1,5 @@
 import threading
+from uuid import uuid4
 
 from playwright.sync_api import expect
 from skilldesk import prompt_categories
@@ -22,25 +23,87 @@ def test_prompt_classification_uses_full_library_and_can_undo(page, monkeypatch)
         tab.get_by_role("button", name="保存提示词").click()
         expect(tab.get_by_role("dialog")).to_have_count(0)
     assert not seen
+    inbox = tab.get_by_role("complementary", name="提示词分类").get_by_role("group", name="整理未分类提示词")
+    expect(tab.get_by_role("region", name="提示词列表").get_by_role("button", name="AI 分类")).to_have_count(0)
     tab.get_by_role("button", name="交互设计 1").click()
     search = tab.get_by_role("searchbox")
     search.fill("审查")
-    tab.get_by_role("button", name="AI 分类 · 全库 1 条待处理").click()
+    start = inbox.get_by_role("button", name="AI 分类", exact=True)
+    start.click()
     setup = tab.get_by_role("dialog", name="设置提示词 AI 分类")
+    expect(setup).to_be_visible()
+    tab.keyboard.press("Escape")
+    expect(start).to_be_focused()
+    start.press("Enter")
     setup.get_by_label("兼容 OpenAI 的服务地址").fill("http://local.invalid/v1")
     setup.get_by_label("模型", exact=True).fill("fixture")
     setup.get_by_role("button", name="保存并开始分类").click()
-    expect(tab.get_by_text("已完成 1 条分类，归入「交互设计」")).to_be_visible()
+    expect(inbox.get_by_text("已完成 1 条分类，归入「交互设计」")).to_be_visible()
     expect(tab.get_by_role("button", name="交互设计 2")).to_have_attribute("aria-pressed", "true")
     expect(search).to_have_value("审查")
     expect(tab.get_by_role("listitem")).to_have_count(1)
     assert seen == ["空状态检查"]
-    tab.get_by_role("button", name="撤销分类").click()
-    expect(tab.get_by_text("已撤销 1 条分类")).to_be_visible()
-    expect(tab.get_by_role("button", name="未分类 1")).to_be_visible()
+    inbox.get_by_role("button", name="撤销分类").click()
+    expect(inbox.get_by_text("已撤销 1 条分类")).to_be_visible()
+    expect(inbox.get_by_role("button", name="未分类 1")).to_be_visible()
     tab.reload()
-    expect(tab.get_by_role("button", name="AI 分类 · 全库 1 条待处理")).to_be_visible()
+    expect(inbox.get_by_role("button", name="AI 分类", exact=True)).to_be_visible()
     assert seen == ["空状态检查"]
+
+
+def test_mobile_inbox_stays_visible_and_undo_covers_pause_and_resume(page, monkeypatch):
+    tab, _ = page
+    tab.set_viewport_size({"width": 320, "height": 720})
+    headers = {"X-Skilldesk-Token": tab.request.get("/api/session").json()["token"], "If-Match": "0"}
+    categories = ["交互设计", "学习", "决策", "需求评审", "数据分析", "写作", "提示词维护"]
+    prompts = [("检查表单", ""), ("检查导航", "")] + [(name, name) for name in categories]
+    for body, category in prompts:
+        response = tab.request.put("/api/prompts/" + uuid4().hex, headers=headers, data={"body": body, "category": category})
+        assert response.ok
+    monkeypatch.setenv("SKILLDESK_AI_BASE_URL", "http://local.invalid/v1")
+    monkeypatch.setenv("SKILLDESK_AI_MODEL", "fixture")
+    monkeypatch.setattr(prompt_categories, "BATCH_SIZE", 1)
+    release = threading.Event()
+    calls = []
+
+    def categorize(_client, _settings, _instruction, payload):
+        calls.append(payload["prompts"][0]["title"])
+        assert release.wait(10)
+        return [{"id": 0, "category": "交互设计"}]
+
+    monkeypatch.setattr(prompt_categories, "chat_json", categorize)
+    tab.goto("/#/prompts", wait_until="networkidle")
+    inbox = tab.get_by_role("group", name="整理未分类提示词")
+    start = inbox.get_by_role("button", name="AI 分类", exact=True)
+    before = start.bounding_box()
+    scrolled = tab.locator(".prompt-category-links").evaluate("el => { el.scrollLeft = el.scrollWidth; return el.scrollLeft }")
+    assert scrolled > 0 and start.bounding_box() == before
+    expect(start).to_be_in_viewport(ratio=1)
+    inbox.get_by_role("button", name="未分类 2").click()
+    expect(tab.get_by_role("heading", name="未分类", exact=True)).to_be_visible()
+    expect(tab.get_by_role("listitem")).to_have_count(2)
+    assert not calls
+    try:
+        start.focus()
+        start.press("Enter")
+        inbox.get_by_role("button", name="暂停分类").click()
+        expect(inbox.get_by_role("button", name="正在暂停…")).to_be_disabled()
+    finally:
+        release.set()
+    expect(inbox.get_by_text("已暂停，已完成 1 条分类")).to_be_visible()
+    inbox.get_by_role("button", name="继续分类").click()
+    expect(inbox.get_by_text("已完成 2 条分类，归入「交互设计」")).to_be_visible()
+    expect(inbox.get_by_role("button", name="未分类 0")).to_have_attribute("aria-pressed", "true")
+    expect(start).to_have_count(0)
+    expect(tab.get_by_text("所有提示词都已分类", exact=True)).to_be_visible()
+    tab.get_by_role("button", name="查看全部提示词").click()
+    expect(inbox.get_by_role("button", name="未分类 0")).to_have_count(0)
+    expect(tab.get_by_role("listitem")).to_have_count(len(prompts))
+    inbox.get_by_role("button", name="撤销分类").click()
+    expect(inbox.get_by_text("已撤销 2 条分类")).to_be_visible()
+    expect(inbox.get_by_role("button", name="未分类 2")).to_be_visible()
+    assert calls == ["检查表单", "检查导航"]
+    assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
 def test_draft_classification_reversible_and_manual_edit_wins_on_mobile(page, monkeypatch):

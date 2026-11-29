@@ -37,14 +37,15 @@ export function PromptsPage() {
     const name = groupName(item.category);
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }
-  const categories = [...counts.keys()].sort((a, b) => a && b ? a.localeCompare(b, 'zh-CN') : Number(!a) - Number(!b));
-  const activeCategory = category !== null && counts.has(category) ? category : null;
+  const categories = [...counts.keys()].filter(Boolean).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  const pending = counts.get('') ?? 0;
+  const activeCategory = category !== null && (counts.has(category) || (category === '' && items.length > 0)) ? category : null;
   const term = query.trim().toLowerCase();
   const matches = (item: SavedPrompt) => !term || [item.title, item.category, item.body].some(s => s.toLowerCase().includes(term));
   const results = items.filter(item => (activeCategory === null || groupName(item.category) === activeCategory) && matches(item));
   const openId = expanded === undefined && results.length === 1 ? results[0]?.id : expanded;
   function selectCategory(value: string | null) {
-    setCategory(value); setExpanded(undefined);
+    setCategory(value === activeCategory ? null : value); setExpanded(undefined);
   }
   function show(item: SavedPrompt) {
     if (activeCategory !== null) setCategory(groupName(item.category));
@@ -75,11 +76,19 @@ export function PromptsPage() {
   }
   return <div className={'prompt-workspace' + (items.length ? '' : ' without-categories')}>
     {items.length > 0 && <aside className="prompt-sidebar" aria-label="提示词分类">
-      <h2>分类</h2><div className="scope-links">
+      <h2>分类</h2>
+      <div className="prompt-inbox" role="group" aria-label="整理未分类提示词">
+        {(pending > 0 || activeCategory === '') && <div className="scope-links prompt-inbox-scope">
+          <button type="button" aria-pressed={activeCategory === ''} onClick={() => selectCategory('')}
+            title="查看未分类的提示词"><span>未分类</span><small>{pending}</small></button>
+        </div>}
+        <ClassificationActions kind="prompts" pending={pending} onRefresh={reload} />
+      </div>
+      <div className="scope-links prompt-category-links">
         <button type="button" aria-pressed={activeCategory === null} onClick={() => selectCategory(null)}>
           <span>全部</span><small>{items.length}</small></button>
         {categories.map(name => <button type="button" key={name} aria-pressed={activeCategory === name} onClick={() => selectCategory(name)}>
-          <span>{name || '未分类'}</span><small>{counts.get(name)}</small></button>)}
+          <span>{name}</span><small>{counts.get(name)}</small></button>)}
       </div>
     </aside>}
     <section className="prompt-content" aria-label="提示词列表"><div className="prompt-sheet">
@@ -94,9 +103,6 @@ export function PromptsPage() {
             onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); setQuery(''); } }} /><kbd aria-hidden="true">/</kbd></label>
         <span className="pane-count" aria-live="polite">{results.length} 条</span>
       </div>}
-      <div className="prompt-classification">
-        <ClassificationActions kind="prompts" pending={counts.get('') ?? 0} onRefresh={reload} />
-      </div>
       {notice && <ActionNotice note={notice} busy={busy} close={() => setNotice(undefined)} />}
       {state.status === 'loading' ? <p role="status">正在读取提示词…</p>
         : state.status === 'error' ? <ErrorState message={state.error} onRetry={reload} />
@@ -104,10 +110,12 @@ export function PromptsPage() {
           <PromptRow key={item.id} item={item} expanded={openId === item.id} showCategory={activeCategory === null}
             busy={busy} onToggle={() => setExpanded(openId === item.id ? null : item.id)}
             onEdit={() => setEditor(item)} onDelete={() => void remove(item)} />)}</ul>
+        : activeCategory === '' && !pending ? <EmptyState title="所有提示词都已分类"
+          actionLabel={term ? '在全部分类中搜索' : '查看全部提示词'} onAction={() => selectCategory(null)} />
         : items.length ? <EmptyState title="没有匹配的提示词" actionLabel="清除搜索" onAction={() => setQuery('')} />
         : <EmptyState title="还没有提示词" hint="点「新建提示词」，粘贴一段想留着下次用的正文。" />}
     </div></section>
     {editor && <PromptEditor item={editor === 'new' ? null : editor} category={activeCategory ?? ''}
-      categories={categories.filter(Boolean)} onClose={() => setEditor(undefined)} onSaved={saved} />}
+      categories={categories} onClose={() => setEditor(undefined)} onSaved={saved} />}
   </div>;
 }
