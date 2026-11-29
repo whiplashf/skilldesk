@@ -66,11 +66,17 @@
 .prompt-form textarea, .prompt-manual textarea { resize: vertical; }
 .prompt-form textarea:focus-visible, .prompt-manual textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .prompt-fields { display: grid; grid-template-columns: 3fr 2fr; gap: 12px; }
-.prompt-category-field { display: grid; gap: 5px; min-width: 0; }
-.prompt-category-label, .prompt-suggestion { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
-.prompt-category-label { justify-content: space-between; }
-.prompt-category-label .link-button, .prompt-suggestion { font-size: 13px; }
-.prompt-suggestion { color: var(--ink-2); }
+.prompt-field { display: grid; align-content: start; gap: 5px; min-width: 0; }
+.prompt-field-label, .prompt-suggestion { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.prompt-field-label { align-items: center; justify-content: space-between; }
+.prompt-field-label .button { min-height: 28px; padding: 3px 8px; color: var(--accent); font-size: 12px; }
+.prompt-suggestion { color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+.prompt-suggestion .link-button { min-height: 26px; font-size: inherit; }
+.prompt-duplicates { min-width: 0; padding: 8px 12px; border-left: 3px solid var(--accent); background: var(--surface-2); }
+.prompt-duplicates p { margin: 0 0 3px; color: var(--ink-2); font-size: 12px; }
+.prompt-duplicates summary { padding: 4px 0; cursor: pointer; overflow-wrap: anywhere; }
+.prompt-duplicates summary small { margin-inline-start: 8px; color: var(--ink-2); }
+.prompt-duplicates pre { max-height: 20vh; overflow: auto; margin: 3px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .prompt-form-actions { justify-content: flex-end; flex-wrap: wrap; }
 .prompt-save-location { margin: 0; color: var(--ink-2); font-size: 13px; }
 .discard-draft { margin-right: auto; color: var(--ink-3); }
@@ -95,5 +101,6 @@
 @media (max-width: 460px) {
   .prompt-fields { grid-template-columns: minmax(0, 1fr); }
   .prompt-form { gap: 12px; }
+  .prompt-field-label .button, .prompt-suggestion .link-button { min-height: 34px; }
   .prompt-form textarea { max-height: 34dvh; }
 }

@@ -2,36 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError, describeError } from '../api/client';
 import { api, type ClassifiedPrompt } from '../api/endpoints';
 import type { ClassifiedSkill } from '../api/types';
-import { useApi } from '../lib/useApi';
-import { ErrorState } from './ErrorState';
 import { SkillClassificationResults } from './SkillClassificationResults';
-import { promptClassificationHint, TranslationForm } from './TranslationSettings';
+import { AISetup, promptClassificationHint } from './TranslationSettings';
 
 type Kind = 'skills' | 'prompts';
-
-export function CategorySetup({ kind, onClose, onReady }: { kind: Kind; onClose: () => void; onReady: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const settings = useApi(api.aiSettings, []);
-  useEffect(() => {
-    const node = dialog.current;
-    node?.showModal();
-    return () => node?.close();
-  }, []);
-  function finish(action: () => void) {
-    if (!dialog.current?.open) return;
-    dialog.current.close();
-    action();
-  }
-  return <dialog className="maintenance-dialog" aria-labelledby="category-setup-title" ref={dialog}
-    onCancel={event => { event.preventDefault(); finish(onClose); }}>
-    <header><h2 id="category-setup-title">{kind === 'prompts' ? '设置提示词 AI 分类' : '设置 AI 功能分类'}</h2>
-      <button className="link-button" type="button" onClick={() => finish(onClose)}>关闭</button></header>
-    {settings.state.status === 'ready' ? <TranslationForm current={settings.state.data} classify={kind}
-      onSaved={saved => { if (saved.enabled) finish(onReady); }} />
-      : settings.state.status === 'error' ? <ErrorState message={settings.state.error} onRetry={settings.reload} />
-      : <p role="status">正在读取 AI 设置…</p>}
-  </dialog>;
-}
 
 export function ClassificationActions({ kind, pending, onRefresh }: {
   kind: Kind; pending: number; onRefresh: () => void;
@@ -147,6 +121,6 @@ export function ClassificationActions({ kind, pending, onRefresh }: {
         }}>×</button>}
       {!running && assignments.length > 0 && <SkillClassificationResults items={assignments} />}
     </div>}
-    {setup && <CategorySetup kind={kind} onClose={() => setSetup(false)} onReady={() => { setSetup(false); void classify(); }} />}
+    {setup && <AISetup kind={kind} onClose={() => setSetup(false)} onReady={() => { setSetup(false); void classify(); }} />}
   </>;
 }

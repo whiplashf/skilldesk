@@ -13,7 +13,7 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import prompt_catalog as catalog
-from . import prompt_categories, prompt_dates
+from . import prompt_categories, prompt_dates, prompt_titles
 from .config import config_dir
 from .library import read_json, write_json, writing
 from .prompt_files import PromptFiles, working_files
@@ -215,6 +215,11 @@ def list_prompts():
     if url := catalog.github_catalog_url():
         response["catalogUrl"] = url
     return response
+
+
+@router.post("/suggest-title")
+def suggest_prompt_title(draft: PromptText) -> dict[str, str]:
+    return {"title": prompt_titles.suggest(draft.title, draft.body)}
 
 
 @router.post("/suggest-category")

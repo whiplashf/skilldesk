@@ -1,8 +1,11 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+from skilldesk import prompt_titles
 from skilldesk.server import create_app
 
 
@@ -11,6 +14,43 @@ def client(fake_home):
     with TestClient(create_app()) as http:
         http.headers["X-Skilldesk-Token"] = http.get("/api/session").json()["token"]
         yield http
+
+
+def test_suggest_title_uses_only_the_current_draft_and_does_not_save(client, monkeypatch):
+    path = "/api/prompts/suggest-title"
+    draft = {"title": " 原标题 ", "body": "开头" * 1000 + "中间不发送" * 800 + "结尾" * 600}
+    assert client.post(path, json=draft, headers={"X-Skilldesk-Token": ""}).status_code == 403
+    assert client.post(path, json={"body": " \n "}).status_code == 400
+    assert client.post(path, json=draft).status_code == 501
+    monkeypatch.setenv("SKILLDESK_AI_BASE_URL", "https://ai.example.invalid/v1")
+    monkeypatch.setenv("SKILLDESK_AI_MODEL", "fixture")
+    payloads = []
+
+    def model(_transport, request):
+        assert str(request.url) == "https://ai.example.invalid/v1/chat/completions"
+        messages = json.loads(request.content)["messages"]
+        assert messages[0]["role"] == "system"
+        payloads.append(json.loads(messages[1]["content"]))
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"title":"  归纳文章的主要结论  "}'}}]})
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", model)
+    assert client.post(path, json=draft).json() == {"title": "归纳文章的主要结论"}
+    excerpt = payloads[0]["excerpt"]
+    assert len(excerpt) == prompt_titles.EXCERPT_LENGTH
+    assert draft["body"].startswith(excerpt.split("\n…\n")[0]) and draft["body"].endswith(excerpt.split("\n…\n")[1])
+    assert "中间不发送" not in excerpt and payloads[0] == {"title": "原标题", "excerpt": excerpt}
+    assert client.post(path, json={"body": "提炼要点"}).status_code == 200
+    assert payloads[1] == {"title": "", "excerpt": "提炼要点"}
+    assert client.get("/api/prompts").json()["items"] == []
+
+
+@pytest.mark.parametrize("reply", [[], {}, {"title": 123}, {"title": "  "}, {"title": "多行\n标题"}, {"title": "字" * 121}])
+def test_invalid_title_suggestion_is_recoverable(client, monkeypatch, reply):
+    monkeypatch.setenv("SKILLDESK_AI_BASE_URL", "https://ai.example.invalid/v1")
+    monkeypatch.setenv("SKILLDESK_AI_MODEL", "fixture")
+    monkeypatch.setattr(prompt_titles, "chat_json", lambda *_: reply)
+    assert client.post("/api/prompts/suggest-title", json={"body": "提炼要点"}).status_code == 502
+    assert client.get("/api/prompts").json()["items"] == []
 
 
 def test_prompt_text_and_categories_survive_reindex_and_restart(client):

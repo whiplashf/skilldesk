@@ -44,6 +44,10 @@ export function PromptsPage() {
   const matches = (item: SavedPrompt) => !term || [item.title, item.category, item.body].some(s => s.toLowerCase().includes(term));
   const results = items.filter(item => (activeCategory === null || groupName(item.category) === activeCategory) && matches(item));
   const openId = expanded === undefined && results.length === 1 ? results[0]?.id : expanded;
+  function openEditor(target: SavedPrompt | 'new') {
+    setEditor(target);
+    reload();
+  }
   function selectCategory(value: string | null) {
     setCategory(value === activeCategory ? null : value); setExpanded(undefined);
   }
@@ -94,7 +98,7 @@ export function PromptsPage() {
     <section className="prompt-content" aria-label="提示词列表"><div className="prompt-sheet">
       <PageHeader title={activeCategory === null ? '提示词库' : activeCategory || '未分类'}
         sub={state.data?.catalogUrl && <a href={state.data.catalogUrl} target="_blank" rel="noreferrer">GitHub 提示词目录 ↗</a>}
-        aside={<button type="button" className="button prompt-primary" onClick={() => setEditor('new')}>
+        aside={<button type="button" className="button prompt-primary" onClick={() => openEditor('new')}>
           {hasNewPromptDraft() ? '继续草稿' : '新建提示词'}</button>} />
       {(items.length > 0 || query) && <div className="prompt-search">
         <label className="search-field"><i className="search-icon" aria-hidden="true" />
@@ -111,13 +115,13 @@ export function PromptsPage() {
         : results.length ? <ul className="prompt-list" aria-labelledby="recent-prompts-heading">{results.map(item =>
           <PromptRow key={item.id} item={item} expanded={openId === item.id} showCategory={activeCategory === null}
             busy={busy} onToggle={() => setExpanded(openId === item.id ? null : item.id)}
-            onEdit={() => setEditor(item)} onDelete={() => void remove(item)} />)}</ul>
+            onEdit={() => openEditor(item)} onDelete={() => void remove(item)} />)}</ul>
         : activeCategory === '' && !pending ? <EmptyState title="所有提示词都已分类"
           actionLabel={term ? '在全部分类中搜索' : '查看全部提示词'} onAction={() => selectCategory(null)} />
         : items.length ? <EmptyState title="没有匹配的提示词" actionLabel="清除搜索" onAction={() => setQuery('')} />
         : <EmptyState title="还没有提示词" hint="点「新建提示词」，粘贴一段想留着下次用的正文。" />}
     </div></section>
     {editor && <PromptEditor item={editor === 'new' ? null : editor} category={activeCategory ?? ''}
-      categories={categories} onClose={() => setEditor(undefined)} onSaved={saved} />}
+      categories={categories} items={items} onClose={() => setEditor(undefined)} onSaved={saved} />}
   </div>;
 }
