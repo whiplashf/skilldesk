@@ -1,8 +1,9 @@
 import threading
 from uuid import uuid4
 
+import pytest
 from playwright.sync_api import expect
-from skilldesk import prompt_titles
+from skilldesk import prompt_drafts
 
 
 def test_duplicate_notice_compares_full_bodies_across_categories_and_allows_saving(page):
@@ -34,7 +35,7 @@ def test_duplicate_notice_compares_full_bodies_across_categories_and_allows_savi
     expect(notice.locator("pre").first).to_be_visible()
     expect(notice.locator("pre").first).to_have_text(body)
     expect(field).to_have_value(body)
-    assert not any("/suggest-" in url for url in requests)
+    assert not any("/suggest-" in url or "/organize-draft" in url for url in requests)
     assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
     editor.get_by_label("标题", exact=True).fill("我保留的版本")
     editor.get_by_role("button", name="保存提示词").click()
@@ -49,60 +50,73 @@ def test_duplicate_notice_compares_full_bodies_across_categories_and_allows_savi
     expect(editor.get_by_label("正文查重").get_by_text("我保留的版本")).to_have_count(0)
 
 
-def test_title_can_be_previewed_adopted_undone_and_saved(page, monkeypatch):
-    tab, _ = page
+def test_one_action_recommends_a_title_and_fills_the_category_on_create_and_edit(page, monkeypatch):
+    tab, requests = page
     calls = []
 
     def generate(_client, _settings, _instruction, payload):
         calls.append(payload)
-        return {"title": "团队周报摘要" if payload["title"] == "周报要点提炼" else "周报要点提炼"}
+        title = "团队周报摘要" if payload["title"] == "周报要点提炼" else "周报要点提炼"
+        return {"title": title, "category": "周报"}
 
-    monkeypatch.setattr(prompt_titles, "chat_json", generate)
+    monkeypatch.setattr(prompt_drafts, "chat_json", generate)
     tab.set_viewport_size({"width": 320, "height": 740})
     tab.goto("/#/prompts")
     tab.get_by_role("button", name="新建提示词").click()
     editor = tab.get_by_role("dialog", name="新建提示词")
-    suggest = editor.get_by_role("button", name="AI 拟标题")
+    suggest = editor.get_by_role("button", name="AI 整理标题和分类")
     expect(suggest).to_have_count(0)
     text = "提炼本周进展、阻碍和下周工作计划。"
     editor.get_by_label("提示词正文").fill(text)
     title = editor.get_by_label("标题", exact=True)
     title.fill("我的周报草稿")
-    editor.get_by_label("分类", exact=True).fill("工作")
+    category = editor.get_by_label("分类", exact=True)
+    category.fill("工作")
+    expect(editor.get_by_role("button", name="AI", exact=False)).to_have_count(1)
     suggest.click()
-    setup = tab.get_by_role("dialog", name="设置 AI 拟标题")
+    setup = tab.get_by_role("dialog", name="设置提示词 AI 整理")
     setup.get_by_label("兼容 OpenAI 的服务地址").fill("http://local.invalid/v1")
     setup.get_by_label("模型", exact=True).fill("fixture")
-    setup.get_by_role("button", name="保存并拟标题").click()
+    setup.get_by_role("button", name="保存并整理").click()
     use = editor.get_by_role("button", name="采用标题")
     expect(use).to_be_visible()
     expect(title).to_have_value("我的周报草稿")
+    expect(category).to_have_value("周报")
+    assert calls == [{"title": "我的周报草稿", "excerpt": text, "categories": []}]
     assert tab.request.get("/api/prompts").json()["items"] == []
     use.click()
     expect(title).to_have_value("周报要点提炼")
     editor.get_by_role("button", name="撤销标题").click()
     expect(title).to_have_value("我的周报草稿")
+    expect(category).to_have_value("周报")
+    editor.get_by_role("button", name="撤销分类").click()
+    expect(category).to_have_value("工作")
+    expect(use).to_be_visible()
     title.fill("")
     suggest.click()
     use.click()
     expect(title).to_have_value("周报要点提炼")
-    assert calls == [{"title": "我的周报草稿", "excerpt": text}, {"title": "", "excerpt": text}]
+    assert len(calls) == 2 and calls[1] == {"title": "", "excerpt": text, "categories": []}
     assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
     editor.get_by_role("button", name="保存提示词").click()
     expect(editor).to_have_count(0)
     saved, = tab.request.get("/api/prompts").json()["items"]
-    assert (saved["title"], saved["body"], saved["category"]) == ("周报要点提炼", text, "工作")
+    assert (saved["title"], saved["body"], saved["category"]) == ("周报要点提炼", text, "周报")
     tab.get_by_role("button", name="编辑", exact=True).click()
     editor = tab.get_by_role("dialog", name="编辑提示词")
-    editor.get_by_role("button", name="AI 拟标题").click()
+    editor.get_by_role("button", name="AI 整理标题和分类").click()
+    expect(editor.get_by_text("AI 建议保留当前分类")).to_be_visible()
     editor.get_by_role("button", name="采用标题").click()
     editor.get_by_role("button", name="保存提示词").click()
     expect(editor).to_have_count(0)
     updated, = tab.request.get("/api/prompts").json()["items"]
     assert (updated["id"], updated["title"], updated["body"]) == (saved["id"], "团队周报摘要", text)
+    assert calls[2:] == [{"title": "周报要点提炼", "excerpt": text, "categories": ["周报"]}]
+    assert not any("/suggest-" in url for url in requests)
 
 
-def test_editing_while_ai_is_writing_discards_the_outdated_title(page, monkeypatch):
+@pytest.mark.parametrize("action", ["edit", "cancel"])
+def test_outdated_organization_never_changes_the_draft(page, monkeypatch, action):
     tab, _ = page
     monkeypatch.setenv("SKILLDESK_AI_BASE_URL", "http://local.invalid/v1")
     monkeypatch.setenv("SKILLDESK_AI_MODEL", "fixture")
@@ -112,24 +126,56 @@ def test_editing_while_ai_is_writing_discards_the_outdated_title(page, monkeypat
         started.set()
         assert release.wait(10)
         finished.set()
-        return {"title": "基于旧正文的标题"}
+        return {"title": "基于旧正文的标题", "category": "旧分类"}
 
-    monkeypatch.setattr(prompt_titles, "chat_json", generate)
-    tab.expose_function("titleRequestStarted", started.is_set)
+    monkeypatch.setattr(prompt_drafts, "chat_json", generate)
+    tab.expose_function("requestStarted", started.is_set)
     tab.goto("/#/prompts")
     tab.get_by_role("button", name="新建提示词").click()
     editor = tab.get_by_role("dialog", name="新建提示词")
     body = editor.get_by_label("提示词正文")
     body.fill("旧正文")
-    editor.get_by_role("button", name="AI 拟标题").click()
+    editor.get_by_label("标题", exact=True).fill("手动标题")
+    organize = editor.get_by_role("button", name="AI 整理标题和分类")
+    organize.click()
     try:
-        expect(editor.get_by_role("button", name="取消拟标题")).to_be_visible()
-        tab.wait_for_function("() => window.titleRequestStarted()")
-        body.fill("全新的任务描述")
-        editor.get_by_label("标题", exact=True).fill("手动标题")
+        cancel = editor.get_by_role("button", name="取消整理")
+        expect(cancel).to_be_visible()
+        tab.wait_for_function("() => window.requestStarted()")
+        if action == "cancel":
+            cancel.click()
+        else:
+            body.fill("全新的任务描述")
     finally:
         release.set()
     assert finished.wait(5)
-    expect(editor.get_by_role("button", name="AI 拟标题")).to_be_visible()
+    expect(organize).to_be_visible()
     expect(editor.get_by_role("button", name="采用标题")).to_have_count(0)
     expect(editor.get_by_label("标题", exact=True)).to_have_value("手动标题")
+    expect(editor.get_by_label("分类", exact=True)).to_be_empty()
+
+
+def test_incomplete_ai_reply_leaves_both_fields_intact_and_can_be_retried(page, monkeypatch):
+    tab, _ = page
+    monkeypatch.setenv("SKILLDESK_AI_BASE_URL", "http://local.invalid/v1")
+    monkeypatch.setenv("SKILLDESK_AI_MODEL", "fixture")
+    replies = iter([{"title": "不完整的建议"}, {"title": "生成验收清单", "category": "测试"}])
+    monkeypatch.setattr(prompt_drafts, "chat_json", lambda *_: next(replies))
+    tab.goto("/#/prompts")
+    tab.get_by_role("button", name="新建提示词").click()
+    editor = tab.get_by_role("dialog", name="新建提示词")
+    editor.get_by_label("提示词正文").fill("根据需求整理验收清单")
+    title = editor.get_by_label("标题", exact=True)
+    category = editor.get_by_label("分类", exact=True)
+    title.fill("我的清单")
+    category.fill("工作")
+    organize = editor.get_by_role("button", name="AI 整理标题和分类")
+    organize.click()
+    expect(editor.get_by_role("alert")).to_contain_text("重试")
+    expect(editor.get_by_role("button", name="采用标题")).to_have_count(0)
+    expect(title).to_have_value("我的清单")
+    expect(category).to_have_value("工作")
+    organize.click()
+    expect(editor.get_by_role("button", name="采用标题")).to_be_visible()
+    expect(category).to_have_value("测试")
+    expect(title).to_have_value("我的清单")

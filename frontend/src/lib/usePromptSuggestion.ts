@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, describeError } from '../api/client';
 
-export function usePromptSuggestion(load: (signal: AbortSignal) => Promise<string>,
-  onResult: (value: string) => void, onSetup: () => void) {
+export function usePromptSuggestion<T>(load: (signal: AbortSignal) => Promise<T>,
+  onResult: (value: T) => void, onSetup: () => void) {
   const controller = useRef<AbortController | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<{ status: number; message: string }>();

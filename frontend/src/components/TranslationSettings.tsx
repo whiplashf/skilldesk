@@ -6,12 +6,12 @@ import { useApi } from '../lib/useApi';
 import { ErrorState } from './ErrorState';
 
 export const promptClassificationHint = '将标题、正文前 600 字和已有分类名称发送给 AI。';
-export const promptTitleHint = '将当前标题和最多 3000 字正文发送给 AI。较长的正文取开头和结尾。';
+export const promptOrganizationHint = '将当前标题、最多 3000 字正文和已有分类名称发送给 AI。较长的正文取开头和结尾。';
 
 const actions = {
   skills: { heading: '设置 AI 功能分类', hint: '分类将名称和简介发给此服务。缺少简介时取正文开头，最多 600 字。', save: '保存并开始分类' },
   prompts: { heading: '设置提示词 AI 分类', hint: promptClassificationHint, save: '保存并开始分类' },
-  'prompt-title': { heading: '设置 AI 拟标题', hint: promptTitleHint, save: '保存并拟标题' },
+  'prompt-draft': { heading: '设置提示词 AI 整理', hint: promptOrganizationHint, save: '保存并整理' },
 };
 
 export function AISetup({ kind, onClose, onReady }: { kind: keyof typeof actions; onClose: () => void; onReady: () => void }) {
@@ -56,7 +56,7 @@ export function TranslationForm({ current, onSaved, resume = false, action }: {
     } catch (error) { setMessage(describeError(error)); } finally { setBusy(false); }
   }}>
     <p className="block-note">{action ? actions[action].hint : resume
-      ? '翻译时将正文中的文字发给此服务，译文缓存在本机。' : 'AI 分类、提示词拟标题和技能正文翻译共用此服务。'}</p>
+      ? '翻译时将正文中的文字发给此服务，译文缓存在本机。' : '技能分类、提示词整理和技能正文翻译共用此服务。'}</p>
     <label>兼容 OpenAI 的服务地址{current.baseFromEnv && '（环境变量）'}<input type="url" required={required} disabled={current.baseFromEnv} value={baseUrl} placeholder="http://localhost:11434/v1"
       onChange={e => setBaseUrl(e.target.value)} /></label>
     <label>模型{current.modelFromEnv && '（环境变量）'}<input value={model} required={required} disabled={current.modelFromEnv} placeholder="服务中可用的模型名" onChange={e => setModel(e.target.value)} /></label>

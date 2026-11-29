@@ -2,7 +2,7 @@ import threading
 from uuid import uuid4
 
 from playwright.sync_api import expect
-from skilldesk import prompt_categories
+from skilldesk import prompt_categories, prompt_drafts
 
 
 def test_prompt_classification_uses_full_library_and_can_undo(page, monkeypatch):
@@ -116,36 +116,40 @@ def test_draft_classification_reversible_and_manual_edit_wins_on_mobile(page, mo
         calls.append(payload)
         if len(calls) == 2:
             assert release.wait(10)
-        return [{"id": 0, "category": "文档写作"}]
+        return {"title": f"草稿整理成报告（{len(calls)}）", "category": "文档写作"}
 
-    monkeypatch.setattr(prompt_categories, "chat_json", suggest)
+    monkeypatch.setattr(prompt_drafts, "chat_json", suggest)
     tab.goto("/#/prompts")
     tab.get_by_role("button", name="新建提示词").click()
     editor = tab.get_by_role("dialog", name="新建提示词")
-    expect(editor.get_by_role("button", name="AI 建议分类")).to_have_count(0)
+    organize = editor.get_by_role("button", name="AI 整理标题和分类")
+    expect(organize).to_have_count(0)
     editor.get_by_label("提示词正文").fill("根据以下草稿写份报告")
-    editor.get_by_role("button", name="AI 建议分类").click()
-    setup = tab.get_by_role("dialog", name="设置提示词 AI 分类")
+    organize.click()
+    setup = tab.get_by_role("dialog", name="设置提示词 AI 整理")
     expect(setup).to_be_visible()
     tab.keyboard.press("Escape")
     expect(editor.get_by_label("提示词正文")).to_have_value("根据以下草稿写份报告")
-    editor.get_by_role("button", name="AI 建议分类").click()
+    organize.click()
     setup.get_by_label("兼容 OpenAI 的服务地址").fill("http://local.invalid/v1")
     setup.get_by_label("模型", exact=True).fill("fixture")
-    setup.get_by_role("button", name="保存并开始分类").click()
+    setup.get_by_role("button", name="保存并整理").click()
     field = editor.get_by_label("分类", exact=True)
     expect(field).to_have_value("文档写作")
     expect(tab.get_by_role("listitem")).to_have_count(0)
-    editor.get_by_role("button", name="撤销建议").click()
+    editor.get_by_role("button", name="撤销分类").click()
     expect(field).to_be_empty()
     try:
-        with tab.expect_request("**/api/prompts/suggest-category"):
-            editor.get_by_role("button", name="AI 建议分类").click()
-        expect(editor.get_by_role("button", name="取消建议")).to_be_visible()
+        with tab.expect_request("**/api/prompts/organize-draft"):
+            organize.click()
+        expect(editor.get_by_role("button", name="取消整理")).to_be_visible()
         field.fill("我选的分类")
     finally:
         release.set()
-    expect(editor.get_by_role("button", name="AI 建议分类")).to_be_visible()
+    expect(organize).to_be_visible()
+    expect(field).to_have_value("我选的分类")
+    expect(editor.get_by_text("建议标题「草稿整理成报告（2）」")).to_be_visible()
+    editor.get_by_role("button", name="采用标题").click()
     expect(field).to_have_value("我选的分类")
     editor.get_by_role("button", name="保存提示词").click()
     expect(tab.get_by_role("button", name="我选的分类 1")).to_be_visible()

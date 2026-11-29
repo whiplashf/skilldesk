@@ -52,10 +52,8 @@ function skillPath(identityKey: string): string {
 export const api = {
   prompts: (signal?: AbortSignal) => getJson<{ items: SavedPrompt[]; catalogUrl?: string }>('/api/prompts', signal),
   classifyPrompts: () => writeJson<PromptClassificationBatch>('/api/prompts/classify', 'POST'),
-  suggestPromptCategory: (draft: Pick<PromptText, 'body' | 'title'>, signal: AbortSignal) =>
-    writeJson<{ category: string }>('/api/prompts/suggest-category', 'POST', draft, undefined, signal),
-  suggestPromptTitle: (draft: Pick<PromptText, 'body' | 'title'>, signal: AbortSignal) =>
-    writeJson<{ title: string }>('/api/prompts/suggest-title', 'POST', draft, undefined, signal),
+  organizePrompt: (draft: Pick<PromptText, 'body' | 'title'>, signal: AbortSignal) =>
+    writeJson<Pick<PromptText, 'title' | 'category'>>('/api/prompts/organize-draft', 'POST', draft, undefined, signal),
   undoPromptClassification: (applied: ClassificationReceipt[]) =>
     writeJson<{ restored: number; skipped: number }>('/api/prompts/undo-classification', 'POST', applied),
   savePrompt: (id: string, draft: PromptText, revision: number) =>

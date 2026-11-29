@@ -13,7 +13,7 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import prompt_catalog as catalog
-from . import prompt_categories, prompt_dates, prompt_titles
+from . import prompt_categories, prompt_dates, prompt_drafts
 from .config import config_dir
 from .library import read_json, write_json, writing
 from .prompt_files import PromptFiles, working_files
@@ -217,9 +217,16 @@ def list_prompts():
     return response
 
 
+@router.post("/organize-draft")
+def organize_prompt_draft(draft: PromptText) -> dict[str, str]:
+    with repository() as repo:
+        names = prompt_categories.vocabulary(repo.items.values())
+    return prompt_drafts.suggest(draft.title, draft.body, names)
+
+
 @router.post("/suggest-title")
 def suggest_prompt_title(draft: PromptText) -> dict[str, str]:
-    return {"title": prompt_titles.suggest(draft.title, draft.body)}
+    return prompt_drafts.suggest(draft.title, draft.body)
 
 
 @router.post("/suggest-category")
