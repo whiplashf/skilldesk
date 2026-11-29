@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, describeError } from '../api/client';
 import { api, type ClassifiedPrompt } from '../api/endpoints';
+import type { ClassifiedSkill } from '../api/types';
 import { useApi } from '../lib/useApi';
 import { ErrorState } from './ErrorState';
+import { SkillClassificationResults } from './SkillClassificationResults';
 import { promptClassificationHint, TranslationForm } from './TranslationSettings';
 
 type Kind = 'skills' | 'prompts';
@@ -31,9 +33,12 @@ export function CategorySetup({ kind, onClose, onReady }: { kind: Kind; onClose:
   </dialog>;
 }
 
-export function ClassificationActions({ kind, pending, onRefresh }: {
-  kind: Kind; pending: number; onRefresh: () => void;
-}) {
+type ActionProps = { pending: number; onRefresh: () => void } & (
+  { kind: 'skills'; classified: number; revision: string } | { kind: 'prompts' }
+);
+
+export function ClassificationActions(props: ActionProps) {
+  const { kind, pending, onRefresh } = props;
   const [running, setRunning] = useState(false);
   const [pausing, setPausing] = useState(false);
   const [resumable, setResumable] = useState(false);
@@ -42,6 +47,7 @@ export function ClassificationActions({ kind, pending, onRefresh }: {
   const [feedback, setFeedback] = useState('');
   const [errorStatus, setErrorStatus] = useState<number>();
   const [receipts, setReceipts] = useState<ClassifiedPrompt[]>([]);
+  const [assignments, setAssignments] = useState<ClassifiedSkill[]>([]);
   const active = useRef(false);
   const working = useRef(false);
   const stop = useRef(false);
@@ -58,21 +64,27 @@ export function ClassificationActions({ kind, pending, onRefresh }: {
     working.current = true; stop.current = false;
     setRunning(true); setPausing(false); setErrorStatus(undefined); setFeedback('AI 正在按用途分类…');
     const applied = resumable ? [...receipts] : [];
-    let done = applied.length;
+    const skills = new Map((resumable ? assignments : []).map(item => [item.identity_key, item]));
+    let done = applied.length + skills.size;
     if (!resumable && receipts.length) setReceipts([]);
+    if (!resumable && assignments.length) setAssignments([]);
     setResumable(false);
     try {
       while (active.current && !stop.current) {
         const batch = await (prompts ? api.classifyPrompts() : api.classify());
         if (!active.current) return;
-        if (batch.applied?.length) {
+        if ('assignments' in batch) {
+          for (const item of batch.assignments) skills.set(item.identity_key, item);
+          setAssignments([...skills.values()]);
+          done = skills.size;
+        } else {
           applied.push(...batch.applied);
           setReceipts([...applied]);
+          done = applied.length;
         }
-        done += batch.classified;
         onRefresh();
         const completed = '已完成 ' + done + unit + '分类';
-        if (batch.skipped) {
+        if ('skipped' in batch && batch.skipped) {
           setFeedback(completed + '，跳过 ' + batch.skipped + ' 条刚被修改或删除的提示词');
           break;
         }
@@ -83,14 +95,14 @@ export function ClassificationActions({ kind, pending, onRefresh }: {
           setFeedback(done ? completed + detail : prompts ? '所有提示词均已分类' : '所有 skill 均已分类');
           break;
         }
-        setResumable(prompts && stop.current);
+        setResumable(stop.current);
         setFeedback(stop.current ? '已暂停，' + completed : '已完成 ' + done + unit + '，还有 ' + batch.remaining + unit + '待分类');
       }
     } catch (error) {
       if (!active.current) return;
-      setResumable(applied.length > 0);
+      setResumable(done > 0);
       if (error instanceof ApiError && error.status === 501) {
-        setSetup(true); setFeedback(applied.length ? '已完成 ' + done + unit + '分类，配置 AI 后可继续' : '');
+        setSetup(true); setFeedback(done ? '已完成 ' + done + unit + '分类，配置 AI 后可继续' : '');
       }
       else { setErrorStatus(error instanceof ApiError ? error.status : 0); setFeedback(describeError(error)); }
       onRefresh();
@@ -122,15 +134,22 @@ export function ClassificationActions({ kind, pending, onRefresh }: {
       }}>{pausing ? (prompts ? '正在暂停…' : '将在本批完成后暂停') : '暂停分类'}</button>
         : <button type="button" className="button" disabled={undoing}
           title={prompts ? '整理全库 ' + pending + ' 条未分类提示词，优先沿用已有分类。' + promptClassificationHint : '将名称和简介发给 AI，没有简介时使用正文开头'}
-          onClick={() => void classify()}>{prompts ? (resumable ? '继续分类' : 'AI 分类') : 'AI 分类 · 全库 ' + pending + unit + '待处理'}</button>}
+          onClick={() => void classify()}>{resumable ? '继续分类' : 'AI 分类'}{!prompts && ' · 全库 ' + pending + unit + '待处理'}</button>}
     </div>}
     {feedback && <div className="category-feedback"><span role={errorStatus === undefined ? 'status' : 'alert'}>{feedback}</span>
       {errorStatus === 502 && <button type="button" className="link-button" onClick={() => setSetup(true)}>检查 AI 设置</button>}
       {!running && receipts.length > 0 && <button type="button" className="link-button" disabled={undoing}
         onClick={() => void undo()}>{undoing ? '正在撤销…' : '撤销分类'}</button>}
       {!running && <button type="button" className="link-button" disabled={undoing} aria-label="收起分类提示"
-        onClick={() => { setFeedback(''); setReceipts([]); setResumable(false); }}>×</button>}
+        onClick={() => {
+          setFeedback('');
+          if (prompts) { setReceipts([]); setResumable(false); }
+          else if (!resumable) setAssignments([]);
+        }}>×</button>}
     </div>}
+    {props.kind === 'skills' && (assignments.length > 0 || (!running && props.classified > 0)) &&
+      <SkillClassificationResults key={assignments.length ? 'batch' : 'library'} assignments={assignments}
+        classified={props.classified} revision={props.revision} />}
     {setup && <CategorySetup kind={kind} onClose={() => setSetup(false)} onReady={() => { setSetup(false); void classify(); }} />}
   </>;
 }

@@ -65,6 +65,7 @@ export interface AssetChanges { favorite?: boolean; mine?: boolean; github?: Git
 
 export interface SkillCategory { key: string; name: string }
 export interface CategoryGroup extends SkillCategory { count: number }
+export type ClassifiedSkill = Pick<SkillSummary, 'identity_key' | 'name' | 'realpath'> & { category: SkillCategory };
 
 export interface PromptText { title: string; category: string; body: string }
 export interface SavedPrompt extends PromptText { id: string; revision: number; updatedAt: number; createdAt: number | null }
@@ -209,6 +210,7 @@ export interface RepositoryGroup extends Repository {
 export interface IndexResponse {
   categories: CategoryGroup[];
   pendingCategories: number;
+  classifiedSkills: number;
   hasFavorites?: boolean;
   items: SkillSummary[];
   total: number;

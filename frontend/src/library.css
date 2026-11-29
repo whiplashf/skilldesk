@@ -27,6 +27,32 @@
 .category-actions, .category-feedback { margin-top: 8px; }
 .category-feedback { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; font-size: 12px; color: var(--ink-2); }
 .category-feedback [role=alert] { color: var(--ink); }
+.skill-classification-results { flex: 1 1 100%; min-width: 0; margin-top: 6px; }
+.classification-disclosure {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 32px; padding: 4px 7px;
+  border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--ink-2);
+  font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+}
+.classification-disclosure:hover, .classification-disclosure[aria-expanded=true] { color: var(--accent); border-color: var(--line-strong); }
+.classification-disclosure span { margin-left: auto; font-variant-numeric: tabular-nums; }
+.classification-disclosure::after {
+  content: ''; width: 6px; height: 6px; margin: -3px 3px 0; border: solid currentColor;
+  border-width: 0 1px 1px 0; transform: rotate(45deg);
+}
+.classification-disclosure[aria-expanded=true]::after { transform: rotate(225deg); margin-top: 3px; }
+.skill-classification-results ul {
+  list-style: none; margin: 3px 0 0; padding: 0 2px; max-height: min(29vh, 17rem);
+  overflow-y: auto; scrollbar-width: thin;
+}
+.skill-classification-results li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: baseline;
+  border-bottom: 1px solid var(--line); padding: 6px 3px; font-size: 12px;
+}
+.skill-classification-results li a { color: var(--ink); overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: 3px; }
+.skill-classification-results li a:hover { color: var(--accent); }
+.skill-classification-results li small { display: block; margin-top: 2px; color: var(--ink-3); }
+.skill-classification-results li > span { color: var(--accent); white-space: nowrap; }
+.skill-classification-results p { margin: 6px 0; color: var(--ink-2); font-size: 12px; }
 .category-panel .settings-form { margin-top: 12px; }
 .row-category { color: var(--accent); border-right: 1px solid var(--line-strong); padding-right: 6px; }
 .reader-category { color: var(--ink-2); font-size: 12px; margin: 0 0 12px; }
@@ -217,6 +243,8 @@
   .category-heading select { display: block; font-size: 12px; }
   .category-options { display: none; }
   .category-actions, .category-feedback { margin: 0; }
+  .skill-classification-results { margin-top: 0; }
+  .skill-classification-results ul { max-height: min(23vh, 12rem); }
   .library-workspace { grid-template-columns: minmax(0,1fr); grid-template-rows: auto auto auto minmax(0,1fr); grid-template-areas: 'tools' 'navigation' 'feedback' 'panes'; }
   .library-navigation { overflow: visible; padding: 5px 12px 8px; border-right: 0; border-bottom: 1px solid var(--line); }
   .nav-title { display: none; }

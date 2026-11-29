@@ -12,6 +12,7 @@ import os
 import secrets
 import threading
 import time
+from contextlib import closing
 from ipaddress import IPv6Address, ip_address, ip_network
 from pathlib import Path
 from typing import Any, Literal
@@ -505,20 +506,29 @@ def create_app(
         except (httpx.HTTPError, ValueError, LookupError, TypeError) as error:
             raise HTTPException(502, "翻译失败，请检查服务地址、模型与密钥后重试") from error
 
+    def skill_classification_report(added: set[str] | None = None):
+        with closing(with_conn()) as conn:
+            return categories.classification_report(conn, annotations_for(conn)["assets"], added)
+
+    @app.get("/api/skill-classifications")
+    def skill_classifications():
+        return skill_classification_report()
+
     @app.post("/api/ai/classify")
     def classify():
         refresh_if_stale(database)
-        conn = with_conn()
         try:
-            return categories.classify_next(conn, annotations_for(conn)["assets"])
+            with closing(with_conn()) as conn:
+                added = categories.classify_next(conn, annotations_for(conn)["assets"])
+            # A rescan can replace the index while the AI request is in flight.
+            report = skill_classification_report(added)
+            return {"classified": len(report["assignments"]), **report}
         except ai.NotConfigured as error:
             raise HTTPException(501, str(error)) from error
         except categories.Busy as error:
             raise HTTPException(409, str(error)) from error
         except (httpx.HTTPError, ValueError, LookupError, TypeError) as error:
             raise HTTPException(502, "本批分类失败，请检查 AI 服务后重试。之前完成的分类已保留。") from error
-        finally:
-            conn.close()
 
     @app.get("/api/upstream/quota")
     def upstream_quota() -> dict:

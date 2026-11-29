@@ -50,15 +50,18 @@ def stored() -> dict:
     return library.read_json(config_dir() / FILENAME, {}).get("items", {})
 
 
-def save_results(results: dict[str, str], model: str) -> None:
+def save_results(results: dict[str, str], model: str) -> set[str]:
     if any(category not in LABELS for category in results.values()):
         raise ValueError("无法识别的功能分类")
     with library.writing(FILENAME) as path:
         items = stored()
+        added = set()
         for key, category in results.items():
             if items.get(key, {}).get("category") not in LABELS:
                 items[key] = {"category": category, "model": model}
+                added.add(key)
         library.write_json(path, {"version": 1, "items": items})
+        return added
 
 
 def purpose(skill, asset: dict, saved: dict) -> str:
@@ -75,6 +78,26 @@ def inventory(conn: sqlite3.Connection, assets: dict, saved: dict) -> dict[str, 
 
 def label(key: str) -> str:
     return LABELS.get(key, "待分类")
+
+
+def classification_report(conn: sqlite3.Connection, assets: dict, added: set[str] | None = None) -> dict:
+    """List current assignments, optionally limited to fingerprints newly classified by one batch."""
+    saved = stored()
+    assignments = []
+    remaining = 0
+    for row in conn.execute(
+        "SELECT identity_key, name, realpath, content_hash FROM skill ORDER BY name COLLATE NOCASE, identity_key"
+    ):
+        asset = assets.get(row["identity_key"], {})
+        key = purpose(row, asset, saved)
+        if key == PENDING:
+            remaining += 1
+        elif added is None or (not asset.get("category") and fingerprint(row) in added):
+            assignments.append({
+                "identity_key": row["identity_key"], "name": row["name"], "realpath": row["realpath"],
+                "category": {"key": key, "name": label(key)},
+            })
+    return {"assignments": assignments, "remaining": remaining}
 
 
 def directory(counts: Counter, selected: str) -> list[dict]:
@@ -106,28 +129,25 @@ def _classify(rows: dict, settings: dict) -> dict[str, str]:
     return dict(zip(rows, choices))
 
 
-def classify_next(conn: sqlite3.Connection, assets: dict) -> dict[str, int]:
+def classify_next(conn: sqlite3.Connection, assets: dict) -> set[str]:
+    """Classify one batch and return the fingerprints this request added to the cache."""
     if not _classifying.acquire(blocking=False):
         raise Busy("另一窗口正在分类，请稍后重试")
     try:
         saved = stored()
         candidates = {}
-        counts: Counter[str] = Counter()
         for row in conn.execute("SELECT * FROM skill ORDER BY name COLLATE NOCASE, identity_key"):
             if purpose(row, assets.get(row["identity_key"], {}), saved) != PENDING:
                 continue
-            key = fingerprint(row)
-            counts[key] += 1
-            if len(candidates) < BATCH_SIZE:
-                candidates[key] = row
+            candidates.setdefault(fingerprint(row), row)
+            if len(candidates) == BATCH_SIZE:
+                break
         if not candidates:
-            return {"classified": 0, "remaining": 0}
+            return set()
         settings = configuration()
         if not settings["baseUrl"] or not settings["model"]:
             raise NotConfigured("请先配置用于功能分类的 AI 服务")
         results = _classify(candidates, settings)
-        save_results(results, settings["model"])
-        completed = sum(counts[key] for key in results)
-        return {"classified": completed, "remaining": sum(counts.values()) - completed}
+        return save_results(results, settings["model"])
     finally:
         _classifying.release()

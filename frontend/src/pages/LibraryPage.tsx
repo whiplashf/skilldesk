@@ -248,6 +248,7 @@ export function LibraryPage({ selectedKey, onOpenSkill, generation, onScanned }:
   return <div className={'library-workspace' + (selectedKey ? ' reading' : '')}>
     <LibraryNavigation view={view} onView={id => change('view', id === 'all' ? '' : id)}>
       <CategoryDirectory selected={category} groups={data?.categories ?? []} pending={data?.pendingCategories ?? 0}
+        classified={data?.classifiedSkills ?? 0} revision={generation + '-' + epoch}
         onSelect={key => change('category', key)} onRefresh={refreshData} />
     </LibraryNavigation>
     <header className="library-tools">

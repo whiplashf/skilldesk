@@ -12,6 +12,13 @@ def write_headers(client):
     return {"X-Skilldesk-Token": client.get("/api/session").json()["token"]}
 
 
+def assignment(item, category):
+    return {
+        "identity_key": item["identity_key"], "name": item["name"], "realpath": item["realpath"],
+        "category": {"key": category, "name": categories.label(category)},
+    }
+
+
 def provider(monkeypatch, respond):
     def handle(_transport, request):
         assert str(request.url) == "https://ai.example.invalid/v1/chat/completions"
@@ -49,18 +56,25 @@ def test_classify_validates_description_and_resumes_after_failed_batch(fake_home
     with TestClient(create_app()) as client:
         headers = write_headers(client)
         path = "/api/ai/classify"
-        assert client.get("/api/index").json()["pendingCategories"] == 3
+        index = client.get("/api/index").json()
+        alpha, bravo, charlie = index["items"]
+        assert index["pendingCategories"] == 3 and index["classifiedSkills"] == 0
         assert client.post(path).status_code == 403
         assert client.post(path, headers=headers).status_code == 501
         provider(monkeypatch, respond)
-        assert client.post(path, headers=headers).json() == {"classified": 2, "remaining": 1}
+        first = [assignment(alpha, "code-review"), assignment(bravo, "web-design")]
+        last = assignment(charlie, "development")
+        assert client.post(path, headers=headers).json() == {"classified": 2, "remaining": 1, "assignments": first}
         assert client.post(path, headers=headers).status_code == 502
-        assert client.get("/api/index", params={"category": "pending"}).json()["total"] == 1
-        assert client.post(path, headers=headers).json() == {"classified": 1, "remaining": 0}
-        assert client.post(path, headers=headers).json() == {"classified": 0, "remaining": 0}
+        pending = client.get("/api/index", params={"category": "pending"}).json()
+        assert pending["total"] == 1 and pending["classifiedSkills"] == 2
+        assert client.get("/api/skill-classifications").json() == {"remaining": 1, "assignments": first}
+        assert client.post(path, headers=headers).json() == {"classified": 1, "remaining": 0, "assignments": [last]}
+        assert client.post(path, headers=headers).json() == {"classified": 0, "remaining": 0, "assignments": []}
     with TestClient(create_app()) as reopened:
         headers = write_headers(reopened)
         assert reopened.get("/api/index").json()["pendingCategories"] == 0
+        assert reopened.get("/api/skill-classifications").json()["assignments"] == [*first, last]
         alpha = reopened.get("/api/index", params={"q": "alpha"}).json()["items"][0]
         assert alpha["category"] == {"key": "code-review", "name": "代码评审", "manual": False}
         file = store / "alpha/SKILL.md"
@@ -68,6 +82,35 @@ def test_classify_validates_description_and_resumes_after_failed_batch(fake_home
         reopened.post("/api/scan", headers=headers).raise_for_status()
         assert reopened.get("/api/index", params={"category": "pending"}).json()["items"][0]["name"] == "alpha"
     assert len(calls) == 3
+
+
+def test_report_includes_each_installed_copy_and_respects_changes_during_classification(fake_home, monkeypatch):
+    shared = fake_home / ".agents/skills"
+    write_skill(shared, "both")
+    write_skill(fake_home / ".claude/skills", "both")
+    changed = write_skill(shared, "changed")
+    write_skill(shared, "manual")
+    with TestClient(create_app()) as client:
+        headers = write_headers(client)
+        first, second, _, manual = client.get("/api/index").json()["items"]
+
+        def respond(items):
+            assert [item["name"] for item in items] == ["both", "changed", "manual"]
+            client.patch("/api/assets/" + manual["identity_key"], json={"category": "writing"},
+                         headers={**headers, "If-Match": "0"}).raise_for_status()
+            (changed / "SKILL.md").write_text("# Updated purpose")
+            client.post("/api/scan", headers=headers).raise_for_status()
+            return [{"id": item["id"], "category": "testing"} for item in items]
+
+        provider(monkeypatch, respond)
+        copies = [assignment(first, "testing"), assignment(second, "testing")]
+        assert first["name"] == second["name"] == "both" and first["realpath"] != second["realpath"]
+        assert client.post("/api/ai/classify", headers=headers).json() == {
+            "classified": 2, "remaining": 1, "assignments": copies,
+        }
+        assert client.get("/api/skill-classifications").json() == {
+            "remaining": 1, "assignments": [*copies, assignment(manual, "writing")],
+        }
 
 
 @pytest.mark.parametrize("reply", [

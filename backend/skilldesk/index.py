@@ -532,9 +532,11 @@ def list_skills(
     if category_index is not None:
         matches = conn.execute("SELECT s.identity_key FROM skill s JOIN provenance p USING(identity_key)" + clause, params)
         counts = Counter(category_index[row[0]] for row in matches)
+        pending = sum(value == categories.PENDING for value in category_index.values())
         category_data = {
             "categories": categories.directory(counts, category),
-            "pendingCategories": sum(value == categories.PENDING for value in category_index.values()),
+            "pendingCategories": pending,
+            "classifiedSkills": len(category_index) - pending,
         }
         if category:
             clause += (" AND " if where else " WHERE ") + f"s.identity_key IN ({annotated})"

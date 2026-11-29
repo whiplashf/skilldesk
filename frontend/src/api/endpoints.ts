@@ -1,6 +1,7 @@
 import { getJson, withQuery, writeJson } from './client';
 import type { AISettings, AssetChanges, PromptText, SavedPrompt, SkillSummary, UpstreamQuota, VersionStatus } from './types';
 import type {
+  ClassifiedSkill,
   Facets,
   LibraryUpdateReport,
   MaintenancePreview,
@@ -36,12 +37,12 @@ export const PAGE_SIZE = 50;
 
 export type ClassificationReceipt = Pick<SavedPrompt, 'id' | 'revision'>;
 export type ClassifiedPrompt = ClassificationReceipt & { category: string };
-export interface ClassificationBatch {
+interface ClassificationBatch {
   classified: number;
   remaining: number;
-  skipped?: number;
-  applied?: ClassifiedPrompt[];
 }
+type PromptClassificationBatch = ClassificationBatch & { applied: ClassifiedPrompt[]; skipped: number };
+type SkillClassificationBatch = ClassificationBatch & { assignments: ClassifiedSkill[] };
 
 /** `identity_key` contains `:`, `/` and `@`, so it is always percent-encoded as one segment. */
 function skillPath(identityKey: string): string {
@@ -50,7 +51,7 @@ function skillPath(identityKey: string): string {
 
 export const api = {
   prompts: (signal?: AbortSignal) => getJson<{ items: SavedPrompt[]; catalogUrl?: string }>('/api/prompts', signal),
-  classifyPrompts: () => writeJson<ClassificationBatch>('/api/prompts/classify', 'POST'),
+  classifyPrompts: () => writeJson<PromptClassificationBatch>('/api/prompts/classify', 'POST'),
   suggestPromptCategory: (draft: Pick<PromptText, 'body' | 'title'>, signal: AbortSignal) =>
     writeJson<{ category: string }>('/api/prompts/suggest-category', 'POST', draft, undefined, signal),
   undoPromptClassification: (applied: ClassificationReceipt[]) =>
@@ -75,7 +76,8 @@ export const api = {
   patch: (item: SkillSummary, changes: AssetChanges) =>
     writeJson<SkillSummary>('/api/assets/' + encodeURIComponent(item.identity_key), 'PATCH', changes, item.libraryRevision),
   translate: (key: string) => writeJson<{ html: string; cached: boolean }>('/api/ai/translate', 'POST', { identity_key: key }),
-  classify: () => writeJson<ClassificationBatch>('/api/ai/classify', 'POST'),
+  classify: () => writeJson<SkillClassificationBatch>('/api/ai/classify', 'POST'),
+  skillClassifications: (signal: AbortSignal) => getJson<{ assignments: ClassifiedSkill[] }>('/api/skill-classifications', signal),
   checkVersion: (key: string) => writeJson<VersionStatus>('/api/check', 'POST', { identity_key: key, force: true }),
   checkAll: (signal: AbortSignal) =>
     writeJson<LibraryUpdateReport>('/api/check-all', 'POST', undefined, undefined, signal),
