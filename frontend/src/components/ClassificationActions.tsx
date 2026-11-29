@@ -33,12 +33,9 @@ export function CategorySetup({ kind, onClose, onReady }: { kind: Kind; onClose:
   </dialog>;
 }
 
-type ActionProps = { pending: number; onRefresh: () => void } & (
-  { kind: 'skills'; classified: number; revision: string } | { kind: 'prompts' }
-);
-
-export function ClassificationActions(props: ActionProps) {
-  const { kind, pending, onRefresh } = props;
+export function ClassificationActions({ kind, pending, onRefresh }: {
+  kind: Kind; pending: number; onRefresh: () => void;
+}) {
   const [running, setRunning] = useState(false);
   const [pausing, setPausing] = useState(false);
   const [resumable, setResumable] = useState(false);
@@ -75,7 +72,6 @@ export function ClassificationActions(props: ActionProps) {
         if (!active.current) return;
         if ('assignments' in batch) {
           for (const item of batch.assignments) skills.set(item.identity_key, item);
-          setAssignments([...skills.values()]);
           done = skills.size;
         } else {
           applied.push(...batch.applied);
@@ -83,7 +79,7 @@ export function ClassificationActions(props: ActionProps) {
           done = applied.length;
         }
         onRefresh();
-        const completed = '已完成 ' + done + unit + '分类';
+        const completed = prompts ? '已完成 ' + done + ' 条分类' : '已归类 ' + done + ' 个 skill';
         if ('skipped' in batch && batch.skipped) {
           setFeedback(completed + '，跳过 ' + batch.skipped + ' 条刚被修改或删除的提示词');
           break;
@@ -92,7 +88,7 @@ export function ClassificationActions(props: ActionProps) {
           const destinations = new Set(applied.map(prompt => prompt.category));
           const names = [...destinations].slice(0, 3).map(name => '「' + name + '」').join('、');
           const detail = names ? '，归入' + names + (destinations.size > 3 ? '等 ' + destinations.size + ' 类' : '') : '';
-          setFeedback(done ? completed + detail : prompts ? '所有提示词均已分类' : '所有 skill 均已分类');
+          setFeedback(done ? completed + detail : prompts ? '所有提示词均已分类' : '本次没有分类变更');
           break;
         }
         setResumable(stop.current);
@@ -108,7 +104,10 @@ export function ClassificationActions(props: ActionProps) {
       onRefresh();
     } finally {
       working.current = false;
-      if (active.current) { setRunning(false); setPausing(false); }
+      if (active.current) {
+        if (!prompts) setAssignments([...skills.values()]);
+        setRunning(false); setPausing(false);
+      }
     }
   }
 
@@ -146,10 +145,8 @@ export function ClassificationActions(props: ActionProps) {
           if (prompts) { setReceipts([]); setResumable(false); }
           else if (!resumable) setAssignments([]);
         }}>×</button>}
+      {!running && assignments.length > 0 && <SkillClassificationResults items={assignments} />}
     </div>}
-    {props.kind === 'skills' && (assignments.length > 0 || (!running && props.classified > 0)) &&
-      <SkillClassificationResults key={assignments.length ? 'batch' : 'library'} assignments={assignments}
-        classified={props.classified} revision={props.revision} />}
     {setup && <CategorySetup kind={kind} onClose={() => setSetup(false)} onReady={() => { setSetup(false); void classify(); }} />}
   </>;
 }

@@ -210,7 +210,6 @@ export interface RepositoryGroup extends Repository {
 export interface IndexResponse {
   categories: CategoryGroup[];
   pendingCategories: number;
-  classifiedSkills: number;
   hasFavorites?: boolean;
   items: SkillSummary[];
   total: number;

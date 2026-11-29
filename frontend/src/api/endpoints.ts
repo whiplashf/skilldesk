@@ -77,7 +77,6 @@ export const api = {
     writeJson<SkillSummary>('/api/assets/' + encodeURIComponent(item.identity_key), 'PATCH', changes, item.libraryRevision),
   translate: (key: string) => writeJson<{ html: string; cached: boolean }>('/api/ai/translate', 'POST', { identity_key: key }),
   classify: () => writeJson<SkillClassificationBatch>('/api/ai/classify', 'POST'),
-  skillClassifications: (signal: AbortSignal) => getJson<{ assignments: ClassifiedSkill[] }>('/api/skill-classifications', signal),
   checkVersion: (key: string) => writeJson<VersionStatus>('/api/check', 'POST', { identity_key: key, force: true }),
   checkAll: (signal: AbortSignal) =>
     writeJson<LibraryUpdateReport>('/api/check-all', 'POST', undefined, undefined, signal),
