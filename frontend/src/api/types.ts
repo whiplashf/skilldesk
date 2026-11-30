@@ -67,6 +67,33 @@ export interface SkillCategory { key: string; name: string }
 export interface CategoryGroup extends SkillCategory { count: number }
 export type ClassifiedSkill = Pick<SkillSummary, 'identity_key' | 'name' | 'realpath'> & { category: SkillCategory };
 
+export type ClassificationKind = 'skills' | 'prompts';
+export type ClassificationStatus =
+  | 'running' | 'pausing' | 'paused' | 'completed' | 'failed' | 'interrupted';
+export type ClassificationReason = 'user' | 'concurrent_changes' | null;
+
+export interface ClassifiedPrompt { id: string; revision: number; category: string; undoConsumed?: boolean }
+
+/** Server-owned AI classification progress. Every tab reads the same snapshot. */
+export interface ClassificationTask {
+  id: string;
+  kind: ClassificationKind;
+  status: ClassificationStatus;
+  reason: ClassificationReason;
+  startedAt: number;
+  updatedAt: number;
+  finishedAt: number | null;
+  classified: number;
+  remaining: number;
+  skipped: number;
+  batches: number;
+  recentCategories: SkillCategory[];
+  assignments: ClassifiedSkill[];
+  applied: ClassifiedPrompt[];
+  error: string | null;
+  repository: string | null;
+}
+
 export interface PromptText { title: string; category: string; body: string }
 export interface SavedPrompt extends PromptText { id: string; revision: number; updatedAt: number; createdAt: number | null; favorite: boolean }
 

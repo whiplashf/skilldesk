@@ -27,6 +27,7 @@
 .category-actions, .category-feedback { margin-top: 8px; }
 .category-feedback { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; font-size: 12px; color: var(--ink-2); }
 .category-feedback [role=alert] { color: var(--ink); }
+.category-feedback small { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
 .category-panel .category-feedback { min-width: 0; flex-basis: 100%; }
 .skill-classification-results {
   flex: 1 1 100%; min-width: 0; list-style: none; margin: 0; padding: 0 2px; max-height: min(29vh, 17rem);

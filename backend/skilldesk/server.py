@@ -13,6 +13,7 @@ import secrets
 import threading
 import time
 from contextlib import closing
+from functools import partial
 from ipaddress import IPv6Address, ip_address, ip_network
 from pathlib import Path
 from typing import Any, Literal
@@ -24,9 +25,20 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, TypeAdapter, ValidationError
 
-from . import __version__, ai, categories, library, maintenance, placements, prompts, translation, upstream
+from . import (
+    __version__,
+    ai,
+    categories,
+    classification,
+    library,
+    maintenance,
+    placements,
+    prompts,
+    translation,
+    upstream,
+)
 from . import index as index_mod
-from .config import config_path, index_path, load_config
+from .config import config_path, index_path, load_config, state_dir
 from .health import KINDS as HEALTH_KINDS
 from .health import detect
 from .identity import CONFIDENCE_LABEL
@@ -41,7 +53,7 @@ _rescan_lock = threading.Lock()
 _last_rescan = 0.0
 
 
-def refresh_if_stale(database: Path, *, force: bool = False) -> bool:
+def refresh_if_stale(database: Path, *, force: bool = False, throttle: bool = True) -> bool:
     global _last_rescan
     with _rescan_lock:
         if not force and index_mod.is_current(database):
@@ -50,7 +62,7 @@ def refresh_if_stale(database: Path, *, force: bool = False) -> bool:
                 stale = any(input_stamp(Path(row[0])) != row[1] for row in conn.execute("SELECT * FROM scan_input"))
             finally:
                 conn.close()
-            if not stale or time.monotonic() - _last_rescan < RESCAN_THROTTLE_SECONDS:
+            if not stale or (throttle and time.monotonic() - _last_rescan < RESCAN_THROTTLE_SECONDS):
                 return False
         result = scan(load_config())
         index_mod.rebuild(result, detect(result.skills, result.dangling), database)
@@ -303,6 +315,18 @@ def create_app(
     def annotations_for(conn):
         return library.resolved(library.stored(), conn)
 
+    classification_tasks = classification.TaskManager(
+        classification.TaskStore(state_dir() / "classification-tasks.json"),
+        {
+            "skills": classification.SkillBackend(
+                with_conn, annotations_for, partial(refresh_if_stale, database)),
+            "prompts": classification.PromptBackend(),
+        },
+    )
+    classification_tasks.recover()
+    app.state.classification_tasks = classification_tasks
+    app.router.add_event_handler("shutdown", classification_tasks.shutdown)
+
     def claims_for(conn) -> set[str]:
         return set(library.claims(annotations_for(conn)["assets"]))
 
@@ -514,21 +538,49 @@ def create_app(
     def skill_classifications():
         return skill_classification_report()
 
-    @app.post("/api/ai/classify")
-    def classify():
-        refresh_if_stale(database)
+    def classification_kind(kind: str) -> str:
+        if kind not in classification.KINDS:
+            raise HTTPException(400, "未知的分类任务类型")
+        return kind
+
+    @app.get("/api/classification/{kind}")
+    def classification_snapshot(kind: str):
+        task_kind = classification_kind(kind)
+        return {"task": classification_tasks.snapshot(task_kind)}
+
+    @app.post("/api/prompts/undo-classification")
+    def undo_prompt_classification(applied: list[prompts.ClassifiedPrompt], taskId: str | None = None):
         try:
-            with closing(with_conn()) as conn:
-                added = categories.classify_next(conn, annotations_for(conn)["assets"])
-            # A rescan can replace the index while the AI request is in flight.
-            report = skill_classification_report(added)
-            return {"classified": len(report["assignments"]), **report}
+            return classification_tasks.undo_prompts(applied, taskId)
+        except classification.TaskStoreError as error:
+            raise HTTPException(500, "无法保存分类任务状态，请检查磁盘空间和目录权限。") from error
+
+    @app.post("/api/classification/{kind}/start")
+    def start_classification(kind: str):
+        task_kind = classification_kind(kind)
+        try:
+            return {"task": classification_tasks.start(task_kind)}
         except ai.NotConfigured as error:
             raise HTTPException(501, str(error)) from error
-        except categories.Busy as error:
+        except classification.RepositoryMismatch as error:
             raise HTTPException(409, str(error)) from error
-        except (httpx.HTTPError, ValueError, LookupError, TypeError) as error:
-            raise HTTPException(502, "本批分类失败，请检查 AI 服务后重试。之前完成的分类已保留。") from error
+        except classification.TaskStoreError as error:
+            raise HTTPException(500, "无法保存分类任务状态，请检查磁盘空间和目录权限。") from error
+        except HTTPException:
+            raise
+        except Exception as error:
+            logging.getLogger(__name__).exception("无法启动分类任务 kind=%s", task_kind)
+            raise HTTPException(500, "无法启动分类任务，请检查索引与磁盘状态后重试。") from error
+
+    @app.post("/api/classification/{kind}/pause")
+    def pause_classification(kind: str):
+        task_kind = classification_kind(kind)
+        try:
+            return {"task": classification_tasks.pause(task_kind)}
+        except classification.TaskNotFound as error:
+            raise HTTPException(404, "没有可暂停的分类任务") from error
+        except classification.TaskStoreError as error:
+            raise HTTPException(500, "无法保存分类任务状态，请检查磁盘空间和目录权限。") from error
 
     @app.get("/api/upstream/quota")
     def upstream_quota() -> dict:

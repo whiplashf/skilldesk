@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import threading
 from collections import Counter
 
 import httpx
@@ -35,11 +34,6 @@ LABELS = {
 PENDING = "pending"
 FILENAME = "skill-categories.json"
 BATCH_SIZE = 10
-_classifying = threading.Lock()
-
-
-class Busy(Exception):
-    pass
 
 
 def fingerprint(skill) -> str:
@@ -129,25 +123,29 @@ def _classify(rows: dict, settings: dict) -> dict[str, str]:
     return dict(zip(rows, choices))
 
 
-def classify_next(conn: sqlite3.Connection, assets: dict) -> set[str]:
-    """Classify one batch and return the fingerprints this request added to the cache."""
-    if not _classifying.acquire(blocking=False):
-        raise Busy("另一窗口正在分类，请稍后重试")
-    try:
-        saved = stored()
-        candidates = {}
-        for row in conn.execute("SELECT * FROM skill ORDER BY name COLLATE NOCASE, identity_key"):
-            if purpose(row, assets.get(row["identity_key"], {}), saved) != PENDING:
-                continue
-            candidates.setdefault(fingerprint(row), row)
-            if len(candidates) == BATCH_SIZE:
-                break
-        if not candidates:
-            return set()
-        settings = configuration()
-        if not settings["baseUrl"] or not settings["model"]:
-            raise NotConfigured("请先配置用于功能分类的 AI 服务")
-        results = _classify(candidates, settings)
-        return save_results(results, settings["model"])
-    finally:
-        _classifying.release()
+def select_batch(conn: sqlite3.Connection, assets: dict) -> dict[str, dict]:
+    """Pick one batch of not-yet-classified fingerprints from the current index."""
+    saved = stored()
+    candidates: dict[str, dict] = {}
+    for row in conn.execute("SELECT * FROM skill ORDER BY name COLLATE NOCASE, identity_key"):
+        if purpose(row, assets.get(row["identity_key"], {}), saved) != PENDING:
+            continue
+        candidates.setdefault(fingerprint(row), dict(row))
+        if len(candidates) == BATCH_SIZE:
+            break
+    return candidates
+
+
+def classify_batch(rows: dict[str, dict], can_start, should_abort) -> set[str] | None:
+    """Classify one selected batch, returning the fingerprints it added to the cache."""
+    if not rows:
+        return set()
+    if not can_start():
+        return None
+    settings = configuration()
+    if not settings["baseUrl"] or not settings["model"]:
+        raise NotConfigured("请先配置用于功能分类的 AI 服务")
+    results = _classify(rows, settings)
+    if should_abort():
+        return None
+    return save_results(results, settings["model"])
