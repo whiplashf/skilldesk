@@ -1,7 +1,6 @@
 import { getJson, withQuery, writeJson } from './client';
-import type { AISettings, AssetChanges, PromptText, SavedPrompt, SkillSummary, UpstreamQuota, VersionStatus } from './types';
+import type { AISettings, AssetChanges, ClassificationKind, ClassificationTask, PromptText, SavedPrompt, SkillSummary, UpstreamQuota, VersionStatus } from './types';
 import type {
-  ClassifiedSkill,
   Facets,
   LibraryUpdateReport,
   MaintenancePreview,
@@ -36,13 +35,6 @@ export interface SkillQuery {
 export const PAGE_SIZE = 50;
 
 export type ClassificationReceipt = Pick<SavedPrompt, 'id' | 'revision'>;
-export type ClassifiedPrompt = ClassificationReceipt & { category: string };
-interface ClassificationBatch {
-  classified: number;
-  remaining: number;
-}
-type PromptClassificationBatch = ClassificationBatch & { applied: ClassifiedPrompt[]; skipped: number };
-type SkillClassificationBatch = ClassificationBatch & { assignments: ClassifiedSkill[] };
 
 /** `identity_key` contains `:`, `/` and `@`, so it is always percent-encoded as one segment. */
 function skillPath(identityKey: string): string {
@@ -51,11 +43,17 @@ function skillPath(identityKey: string): string {
 
 export const api = {
   prompts: (signal?: AbortSignal) => getJson<{ items: SavedPrompt[]; catalogUrl?: string }>('/api/prompts', signal),
-  classifyPrompts: () => writeJson<PromptClassificationBatch>('/api/prompts/classify', 'POST'),
+  classificationTask: (kind: ClassificationKind, signal: AbortSignal) =>
+    getJson<{ task: ClassificationTask | null }>(`/api/classification/${kind}`, signal),
+  startClassification: (kind: ClassificationKind) =>
+    writeJson<{ task: ClassificationTask }>(`/api/classification/${kind}/start`, 'POST'),
+  pauseClassification: (kind: ClassificationKind) =>
+    writeJson<{ task: ClassificationTask }>(`/api/classification/${kind}/pause`, 'POST'),
   organizePrompt: (draft: Pick<PromptText, 'body' | 'title'>, signal: AbortSignal) =>
     writeJson<Pick<PromptText, 'title' | 'category'>>('/api/prompts/organize-draft', 'POST', draft, undefined, signal),
-  undoPromptClassification: (applied: ClassificationReceipt[]) =>
-    writeJson<{ restored: number; skipped: number }>('/api/prompts/undo-classification', 'POST', applied),
+  undoPromptClassification: (taskId: string, applied: ClassificationReceipt[]) =>
+    writeJson<{ restored: number; skipped: number; task: ClassificationTask }>(
+      withQuery('/api/prompts/undo-classification', { taskId }), 'POST', applied),
   savePrompt: (id: string, draft: PromptText, revision: number) =>
     writeJson<SavedPrompt>('/api/prompts/' + encodeURIComponent(id), 'PUT', draft, revision),
   setPromptFavorite: (id: string, favorite: boolean) =>
@@ -78,7 +76,6 @@ export const api = {
   patch: (item: SkillSummary, changes: AssetChanges) =>
     writeJson<SkillSummary>('/api/assets/' + encodeURIComponent(item.identity_key), 'PATCH', changes, item.libraryRevision),
   translate: (key: string) => writeJson<{ html: string; cached: boolean }>('/api/ai/translate', 'POST', { identity_key: key }),
-  classify: () => writeJson<SkillClassificationBatch>('/api/ai/classify', 'POST'),
   checkVersion: (key: string) => writeJson<VersionStatus>('/api/check', 'POST', { identity_key: key, force: true }),
   checkAll: (signal: AbortSignal) =>
     writeJson<LibraryUpdateReport>('/api/check-all', 'POST', undefined, undefined, signal),

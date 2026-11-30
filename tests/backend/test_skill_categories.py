@@ -3,9 +3,11 @@ import json
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from helpers import lock_entry, write_lockfile, write_skill
+from helpers import lock_entry, wait_task, write_lockfile, write_skill
 from skilldesk import categories
 from skilldesk.server import create_app
+
+SKILLS = "/api/classification/skills"
 
 
 def write_headers(client):
@@ -55,22 +57,32 @@ def test_classify_validates_description_and_resumes_after_failed_batch(fake_home
 
     with TestClient(create_app()) as client:
         headers = write_headers(client)
-        path = "/api/ai/classify"
         index = client.get("/api/index").json()
         alpha, bravo, charlie = index["items"]
         assert index["pendingCategories"] == 3 and index["classifiedSkills"] == 0
-        assert client.post(path).status_code == 403
-        assert client.post(path, headers=headers).status_code == 501
+        assert client.post(SKILLS + "/start").status_code == 403
+        assert client.post(SKILLS + "/start", headers=headers).status_code == 501
+        assert client.get(SKILLS).json() == {"task": None}
         provider(monkeypatch, respond)
         first = [assignment(alpha, "code-review"), assignment(bravo, "web-design")]
-        last = assignment(charlie, "development")
-        assert client.post(path, headers=headers).json() == {"classified": 2, "remaining": 1, "assignments": first}
-        assert client.post(path, headers=headers).status_code == 502
+        started = client.post(SKILLS + "/start", headers=headers).json()["task"]
+        assert started["status"] == "running" and started["remaining"] == 3
+        failed = wait_task(client)
+        assert failed["status"] == "failed" and failed["id"] == started["id"]
+        assert (failed["classified"], failed["remaining"], failed["batches"]) == (2, 1, 1)
+        assert failed["assignments"] == first and "本批分类失败" in failed["error"]
         pending = client.get("/api/index", params={"category": "pending"}).json()
         assert pending["total"] == 1 and pending["classifiedSkills"] == 2
         assert client.get("/api/skill-classifications").json() == {"remaining": 1, "assignments": first}
-        assert client.post(path, headers=headers).json() == {"classified": 1, "remaining": 0, "assignments": [last]}
-        assert client.post(path, headers=headers).json() == {"classified": 0, "remaining": 0, "assignments": []}
+        resumed = client.post(SKILLS + "/start", headers=headers).json()["task"]
+        assert resumed["id"] == started["id"] and resumed["status"] == "running"
+        done = wait_task(client)
+        last = assignment(charlie, "development")
+        assert done["status"] == "completed"
+        assert (done["classified"], done["remaining"], done["batches"]) == (3, 0, 2)
+        assert done["assignments"] == [*first, last]
+        again = client.post(SKILLS + "/start", headers=headers).json()["task"]
+        assert again["id"] == done["id"] and again["assignments"] == done["assignments"]
     with TestClient(create_app()) as reopened:
         headers = write_headers(reopened)
         assert reopened.get("/api/index").json()["pendingCategories"] == 0
@@ -93,8 +105,12 @@ def test_report_includes_each_installed_copy_and_respects_changes_during_classif
     with TestClient(create_app()) as client:
         headers = write_headers(client)
         first, second, _, manual = client.get("/api/index").json()["items"]
+        calls = []
 
         def respond(items):
+            calls.append(items)
+            if len(calls) > 1:
+                raise ValueError("stop after the manual classification window")
             assert [item["name"] for item in items] == ["both", "changed", "manual"]
             client.patch("/api/assets/" + manual["identity_key"], json={"category": "writing"},
                          headers={**headers, "If-Match": "0"}).raise_for_status()
@@ -105,9 +121,11 @@ def test_report_includes_each_installed_copy_and_respects_changes_during_classif
         provider(monkeypatch, respond)
         copies = [assignment(first, "testing"), assignment(second, "testing")]
         assert first["name"] == second["name"] == "both" and first["realpath"] != second["realpath"]
-        assert client.post("/api/ai/classify", headers=headers).json() == {
-            "classified": 2, "remaining": 1, "assignments": copies,
-        }
+        assert client.post(SKILLS + "/start", headers=headers).json()["task"]["status"] == "running"
+        task = wait_task(client)
+        assert task["status"] == "failed" and task["id"]
+        assert (task["classified"], task["remaining"]) == (2, 1)
+        assert task["assignments"] == copies
         assert client.get("/api/skill-classifications").json() == {
             "remaining": 1, "assignments": [*copies, assignment(manual, "writing")],
         }
@@ -122,13 +140,19 @@ def test_report_includes_each_installed_copy_and_respects_changes_during_classif
 def test_invalid_response_leaves_whole_batch_pending(fake_home, monkeypatch, reply):
     for name in ("one", "two"):
         write_skill(fake_home / ".agents/skills", name)
-    provider(monkeypatch, lambda _items: reply)
     with TestClient(create_app()) as client:
         headers = write_headers(client)
-        assert client.post("/api/ai/classify", headers=headers).status_code == 502
+        assert client.post(SKILLS + "/start", headers=headers).status_code == 501
+        provider(monkeypatch, lambda _items: reply)
+        started = client.post(SKILLS + "/start", headers=headers).json()["task"]
+        failed = wait_task(client)
+        assert failed["status"] == "failed" and failed["id"] == started["id"]
+        assert failed["classified"] == 0 and failed["remaining"] == 2
         assert client.get("/api/index").json()["pendingCategories"] == 2
-        with categories._classifying:
-            assert client.post("/api/ai/classify", headers=headers).status_code == 409
+        assert not categories.stored()
+        retried = client.post(SKILLS + "/start", headers=headers).json()["task"]
+        assert retried["id"] == started["id"] and retried["status"] == "running"
+        assert wait_task(client)["status"] == "failed"
         assert not categories.stored()
 
 
@@ -183,6 +207,6 @@ def test_manual_choice_survives_rescan_and_can_revert_to_ai(fake_home):
         client.post("/api/scan", headers=headers).raise_for_status()
         rescanned = client.get(detail).json()
         assert rescanned["category"] == {"key": "testing", "name": "测试调试", "manual": True}
-        assert client.post("/api/ai/classify", headers=headers).json()["remaining"] == 0
+        assert client.post(SKILLS + "/start", headers=headers).json()["task"]["remaining"] == 0
         updated = patch(rescanned["libraryRevision"], category=None).json()
         assert updated["category"]["key"] == "pending" and updated["favorite"]

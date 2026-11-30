@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import threading
 import time
 from contextlib import contextmanager
 from typing import Literal
@@ -19,7 +18,6 @@ from .library import read_json, write_json, writing
 from .prompt_files import PromptFiles, working_files
 
 router = APIRouter(prefix="/api/prompts", tags=["prompts"])
-_classifying = threading.Lock()
 
 
 class PromptText(BaseModel):
@@ -264,51 +262,61 @@ def suggest_prompt_category(draft: PromptText) -> dict[str, str]:
     return {"category": prompt_categories.suggest([draft], names)[0]}
 
 
-@router.post("/classify")
-def classify_prompts():
-    if not _classifying.acquire(blocking=False):
-        raise HTTPException(409, "另一窗口正在整理提示词，请稍后重试")
-    try:
-        with repository() as repo:
-            candidates = [p for p in repo.items.values() if prompt_categories.uncategorized(p.category)]
-            batch = candidates[:prompt_categories.BATCH_SIZE]
-            names = prompt_categories.vocabulary(repo.items.values())
-        if not batch:
-            return {"classified": 0, "remaining": 0, "skipped": 0, "applied": []}
-        # Release the checkout lock while waiting for the model. Edits in other tabs take precedence.
-        choices = prompt_categories.suggest(batch, names)
-        applied = []
-        with repository() as repo:
-            names_by_key = {name.casefold(): name for name in prompt_categories.vocabulary(repo.items.values())}
-            for before, choice in zip(batch, choices):
-                current = repo.items.get(before.id)
-                if current is None or current.revision != before.revision:
-                    continue
-                original = repo.entries[current.id]
-                item = current.model_copy(update={"category": names_by_key.setdefault(choice.casefold(), choice),
-                                                  "revision": current.revision + 1})
-                repo.save(item)
-                repo.history[item.id]["beforeAiCategory"] = original
-                applied.append({"id": item.id, "revision": item.revision, "category": item.category})
-            remaining = sum(prompt_categories.uncategorized(p.category) for p in repo.items.values())
-        return {"classified": len(applied), "remaining": remaining, "skipped": len(batch) - len(applied), "applied": applied}
-    finally:
-        _classifying.release()
+def pending_count(repo: PromptRepository) -> int:
+    return sum(prompt_categories.uncategorized(p.category) for p in repo.items.values())
 
 
-@router.post("/undo-classification")
-def undo_prompt_classification(applied: list[ClassifiedPrompt]) -> dict[str, int]:
-    restored = 0
+def select_batch(repo: PromptRepository) -> tuple[list[Prompt], list[str]]:
+    candidates = [p for p in repo.items.values() if prompt_categories.uncategorized(p.category)]
+    return candidates[:prompt_categories.BATCH_SIZE], prompt_categories.vocabulary(repo.items.values())
+
+
+def apply_batch(batch: list[Prompt], choices: list[str]) -> dict:
+    applied = []
+    skipped = 0
     with repository() as repo:
-        for receipt in applied:
-            key = receipt.id.hex
-            original = repo.history.get(key, {}).get("beforeAiCategory")
-            item = repo.items.get(key)
-            if not original or item is None or item.revision != receipt.revision:
+        names_by_key = {name.casefold(): name for name in prompt_categories.vocabulary(repo.items.values())}
+        for before, choice in zip(batch, choices):
+            current = repo.items.get(before.id)
+            if current is None or current.revision != before.revision:
+                skipped += 1
                 continue
-            repo.save(item.model_copy(update={"category": original["category"], "revision": item.revision + 1}),
-                      source=original)
-            restored += 1
+            original = repo.entries[current.id]
+            item = current.model_copy(update={"category": names_by_key.setdefault(choice.casefold(), choice),
+                                              "revision": current.revision + 1})
+            repo.save(item)
+            repo.history[item.id]["beforeAiCategory"] = original
+            applied.append({"id": item.id, "revision": item.revision, "category": item.category})
+        remaining = pending_count(repo)
+    return {"applied": applied, "skipped": skipped, "remaining": remaining}
+
+
+def classify_batch(can_start, should_abort) -> dict | None:
+    """Run one classification batch without holding the checkout lock during the AI call."""
+    with repository() as repo:
+        batch, names = select_batch(repo)
+    if not batch:
+        return {"applied": [], "skipped": 0, "remaining": 0}
+    if not can_start():
+        return None
+    # Release the checkout lock while waiting for the model. Edits in other tabs take precedence.
+    choices = prompt_categories.suggest(batch, names)
+    if should_abort():
+        return None
+    return apply_batch(batch, choices)
+
+
+def undo_classification(repo: PromptRepository, applied: list[ClassifiedPrompt]) -> dict[str, int]:
+    restored = 0
+    for receipt in applied:
+        key = receipt.id.hex
+        original = repo.history.get(key, {}).get("beforeAiCategory")
+        item = repo.items.get(key)
+        if not original or item is None or item.revision != receipt.revision:
+            continue
+        repo.save(item.model_copy(update={"category": original["category"], "revision": item.revision + 1}),
+                  source=original)
+        restored += 1
     return {"restored": restored, "skipped": len(applied) - restored}
 
 

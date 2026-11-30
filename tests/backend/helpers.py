@@ -50,3 +50,18 @@ def lock_entry(repo: str, skill_path: str, host: str = "github.com", *, commit: 
     if commit:
         entry["commit"] = commit
     return entry
+
+
+def wait_task(client, kind="skills", predicate=None, timeout=10):
+    """Wait for the server-owned classification task to reach a tested state."""
+    import time
+
+    deadline = time.monotonic() + timeout
+    predicate = predicate or (lambda task: task["status"] not in {"running", "pausing"})
+    last = None
+    while time.monotonic() < deadline:
+        last = client.get(f"/api/classification/{kind}").json()["task"]
+        if last is not None and predicate(last):
+            return last
+        time.sleep(0.01)
+    raise AssertionError(f"classification task did not reach the expected state: {last}")

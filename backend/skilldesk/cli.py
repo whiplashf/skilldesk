@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 from collections.abc import Sequence
@@ -274,6 +275,8 @@ def _serve(args: argparse.Namespace, open_browser: bool) -> int:
     url = f"http://{url_host}:{args.port}/"
     # LAN access checks the network peer from the socket.
     options = {"host": args.host, "port": args.port, "proxy_headers": not args.allow_lan}
+    logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("skilldesk.classification").setLevel(logging.INFO)
     if not open_browser:
         print(f"skilldesk → {url}")
         uvicorn.run(app, **options, log_level="info")

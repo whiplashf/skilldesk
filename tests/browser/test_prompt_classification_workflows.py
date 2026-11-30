@@ -1,6 +1,7 @@
 import threading
 from uuid import uuid4
 
+import pytest
 from playwright.sync_api import expect
 from skilldesk import prompt_categories, prompt_drafts
 
@@ -51,7 +52,8 @@ def test_prompt_classification_uses_full_library_and_can_undo(page, monkeypatch)
     assert seen == ["空状态检查"]
 
 
-def test_mobile_inbox_stays_visible_and_undo_covers_pause_and_resume(page, monkeypatch):
+@pytest.mark.parametrize("undo_while_paused", [False, True])
+def test_mobile_inbox_stays_visible_and_undo_covers_pause_and_resume(page, monkeypatch, undo_while_paused):
     tab, _ = page
     tab.set_viewport_size({"width": 320, "height": 720})
     headers = {"X-Skilldesk-Token": tab.request.get("/api/session").json()["token"], "If-Match": "0"}
@@ -64,10 +66,12 @@ def test_mobile_inbox_stays_visible_and_undo_covers_pause_and_resume(page, monke
     monkeypatch.setenv("SKILLDESK_AI_MODEL", "fixture")
     monkeypatch.setattr(prompt_categories, "BATCH_SIZE", 1)
     release = threading.Event()
+    started = threading.Event()
     calls = []
 
     def categorize(_client, _settings, _instruction, payload):
         calls.append(payload["prompts"][0]["title"])
+        started.set()
         assert release.wait(10)
         return [{"id": 0, "category": "交互设计"}]
 
@@ -85,13 +89,24 @@ def test_mobile_inbox_stays_visible_and_undo_covers_pause_and_resume(page, monke
     assert not calls
     try:
         start.focus()
-        start.press("Enter")
+        with tab.expect_response("**/api/classification/prompts/start") as first:
+            start.press("Enter")
+        task_id = first.value.json()["task"]["id"]
+        assert started.wait(10)
         inbox.get_by_role("button", name="暂停分类").click()
         expect(inbox.get_by_role("button", name="正在暂停…")).to_be_disabled()
     finally:
         release.set()
     expect(inbox.get_by_text("已暂停，已完成 1 条分类")).to_be_visible()
-    inbox.get_by_role("button", name="继续分类").click()
+    undo = inbox.get_by_role("button", name="撤销分类")
+    if undo_while_paused:
+        undo.click()
+        expect(inbox.get_by_text("已撤销 1 条分类")).to_be_visible()
+        expect(inbox.get_by_role("button", name="未分类 2")).to_be_visible()
+        expect(undo).to_have_count(0)
+    with tab.expect_response("**/api/classification/prompts/start") as resumed:
+        inbox.get_by_role("button", name="继续分类").click()
+    assert resumed.value.json()["task"]["id"] == task_id
     expect(inbox.get_by_text("已完成 2 条分类，归入「交互设计」")).to_be_visible()
     expect(inbox.get_by_role("button", name="未分类 0")).to_have_attribute("aria-pressed", "true")
     expect(start).to_have_count(0)
@@ -99,10 +114,15 @@ def test_mobile_inbox_stays_visible_and_undo_covers_pause_and_resume(page, monke
     tab.get_by_role("button", name="查看全部提示词").click()
     expect(inbox.get_by_role("button", name="未分类 0")).to_have_count(0)
     expect(tab.get_by_role("listitem")).to_have_count(len(prompts))
-    inbox.get_by_role("button", name="撤销分类").click()
+    undo.click()
     expect(inbox.get_by_text("已撤销 2 条分类")).to_be_visible()
     expect(inbox.get_by_role("button", name="未分类 2")).to_be_visible()
-    assert calls == ["检查表单", "检查导航"]
+    assert calls == (["检查表单"] if undo_while_paused else []) + ["检查表单", "检查导航"]
+    tab.reload()
+    expect(start).to_be_visible()
+    expect(undo).to_have_count(0)
+    assert all(not item["category"] for item in tab.request.get("/api/prompts").json()["items"]
+               if item["body"] in {"检查表单", "检查导航"})
     assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 

@@ -189,8 +189,12 @@ def test_concurrent_edit_keeps_draft_and_clipboard_failure_exposes_original(page
     other.goto("/#/prompts")
     other.get_by_role("button", name="编辑", exact=True).click()
     other.get_by_label("提示词正文").fill("另一窗口的改动")
-    other.get_by_role("button", name="保存提示词").click()
-    expect(other.get_by_text("另一窗口的改动", exact=True)).to_be_visible()
+    with other.expect_response(
+        lambda response: response.request.method == "PUT" and "/api/prompts/" in response.url
+    ) as update:
+        other.get_by_role("button", name="保存提示词").click()
+    assert update.value.ok
+    expect(other.get_by_role("listitem").get_by_text("另一窗口的改动", exact=True)).to_be_visible()
     tab.get_by_role("button", name="保存提示词").click()
     expect(tab.get_by_role("dialog").get_by_role("alert")).to_contain_text("其他窗口")
     tab.get_by_role("button", name="另存为副本").click()
